@@ -1,0 +1,5 @@
+#pragma once
+
+namespace apple_auth::netdetail {
+inline constexpr char apple_root_certificates[] = R"PEM(@apple_root_pem@)PEM";
+}

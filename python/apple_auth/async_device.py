@@ -13,7 +13,7 @@ from typing import Awaitable, Callable, TYPE_CHECKING
 from .models import Verification, _verification
 
 if TYPE_CHECKING:
-    from apple_auth import Device, DeviceInfo, Session, StoreSession, HttpResponse
+    from . import Device, DeviceInfo, Session, StoreSession, HttpResponse
 
 _VERIFICATION_DEVICE = contextvars.ContextVar("apple_auth_verification_device", default=None)
 

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 import sysconfig
+from types import SimpleNamespace
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -134,7 +135,9 @@ def _dependency_directories(library: Path, supplied) -> list[Path]:
 
 
 class Library:
-    def __init__(self, path: str | os.PathLike | None = None, *, dll_directories=()):
+    def __init__(self, path: str | os.PathLike | None = None, *, dll_directories=(),
+                 collect_http_timings: bool = True):
+        self.collect_http_timings = collect_http_timings
         self.path = Path(path).expanduser().resolve() if path is not None else find_library()
         if not self.path.is_file():
             raise FileNotFoundError(self.path)
@@ -145,6 +148,40 @@ class Library:
         except OSError as error:
             raise OSError(f"Cannot load {self.path.name}; add dependency directories with "
                           "dll_directories/--dll-dir or APPLE_AUTH_DLL_DIRS") from error
+        self._bind_api()
+
+    @classmethod
+    def from_symbols(cls, symbols, *, collect_http_timings: bool = True) -> Library:
+        """Bind a statically linked SDK using (C symbol name, integer address) pairs.
+
+        The embedding extension must keep the functions loaded for this Library's lifetime.
+        A mapping is also accepted. Optional SDK functions may be omitted.
+        """
+        self = cls.__new__(cls)
+        self.path = None
+        self.dependency_directories = []
+        self._dll_directories = []
+        self.collect_http_timings = collect_http_timings
+        self._native = SimpleNamespace()
+        self._bind_api(dict(symbols))
+        return self
+
+    def _bind_api(self, symbols=None):
+        def bind(name, arguments, result=c.c_int, *, optional=False):
+            if symbols is None:
+                function = getattr(self._native, name, None)
+                if function is not None:
+                    function.argtypes, function.restype = arguments, result
+                    return
+            elif name in symbols:
+                address = symbols[name]
+                if type(address) is not int or not 0 < address < (1 << (8 * c.sizeof(c.c_void_p))):
+                    raise ValueError(f"Invalid native address for {name}")
+                setattr(self._native, name, c.CFUNCTYPE(result, *arguments)(address))
+                return
+            if not optional:
+                raise RuntimeError(f"Missing required SDK function {name}; check the native library version")
+
         handle = c.c_void_p
         shapes = {
             "aauth_client_create": [c.POINTER(_ClientConfig), c.POINTER(handle)],
@@ -171,23 +208,16 @@ class Library:
             "aauth_store_session_headers": [handle, c.c_char_p, c.POINTER(_Buffer)],
             "aauth_client_store_request": [handle, handle, c.POINTER(_Request), c.POINTER(_Buffer)],
         }
-        try:
-            for name, arguments in shapes.items():
-                function = getattr(self._native, name)
-                function.argtypes, function.restype = arguments, c.c_int
-            for name in ("aauth_client_free", "aauth_account_session_free", "aauth_store_session_free"):
-                function = getattr(self._native, name)
-                function.argtypes, function.restype = [handle], None
-            self._native.aauth_client_buffer_free.argtypes = [c.POINTER(_Buffer)]
-            self._native.aauth_client_buffer_free.restype = None
-            for name in ("aauth_client_version", "aauth_client_last_error"):
-                function = getattr(self._native, name)
-                function.argtypes, function.restype = [], c.c_char_p
-        except AttributeError as error:
-            raise RuntimeError("Rebuild the client library: this binary predates the current Python/client C API") from error
-        self._bind_extended()
+        for name, arguments in shapes.items():
+            bind(name, arguments)
+        for name in ("aauth_client_free", "aauth_account_session_free", "aauth_store_session_free"):
+            bind(name, [handle], None)
+        bind("aauth_client_buffer_free", [c.POINTER(_Buffer)], None)
+        for name in ("aauth_client_version", "aauth_client_last_error"):
+            bind(name, [], c.c_char_p)
+        self._bind_extended(bind)
 
-    def _bind_extended(self):
+    def _bind_extended(self, bind):
         handle, buffer = c.c_void_p, c.POINTER(_Buffer)
         data, size, text = c.POINTER(c.c_uint8), c.c_size_t, c.c_char_p
         result = c.POINTER(handle)
@@ -231,13 +261,9 @@ class Library:
             for operation in ("catalog", "metadata", "offer") + (("acquire_free",) if kind == "ios" else ()):
                 shapes[f"aauth_appstore_{kind}_client_{operation}"] = [handle, c.c_uint64, buffer]
         for name, arguments in shapes.items():
-            function = getattr(self._native, name, None)
-            if function is not None:
-                function.argtypes, function.restype = arguments, c.c_int
+            bind(name, arguments, optional=True)
         for kind in ("store", "testflight", "appstore_ios", "appstore_mac"):
-            function = getattr(self._native, f"aauth_{kind}_client_free", None)
-            if function is not None:
-                function.argtypes, function.restype = [handle], None
+            bind(f"aauth_{kind}_client_free", [handle], None, optional=True)
 
     def _function(self, name):
         function = getattr(self._native, name, None)
@@ -290,7 +316,7 @@ class _NativeClient:
         self._library = library
         self._handle = c.c_void_p()
         self._callback_error = None
-        self.http_timings = []
+        self.http_timings: list[HttpTiming] = []
         def remember(error):
             if self._callback_error is None:
                 self._callback_error = error
@@ -334,7 +360,8 @@ class _NativeClient:
                 return -1
 
         self._callbacks = (_Transport(send) if transport else _Transport(),
-                           _Observer(observe), _Clock(current_time) if clock else _Clock())
+                           _Observer(observe) if library.collect_http_timings else _Observer(),
+                           _Clock(current_time) if clock else _Clock())
 
     def _prepare(self):
         if not self._handle:
@@ -384,7 +411,6 @@ class Client(_NativeClient):
         self._library = library
         self._handle = c.c_void_p()
         self._callback_error: BaseException | None = None
-        self.http_timings: list[HttpTiming] = []
         if device_platform is not None and device_platform not in _PLATFORM_IDS:
             raise ValueError(f"device_platform must be one of: {', '.join(DEVICE_PLATFORMS)}")
 
@@ -714,6 +740,14 @@ class StoreSession:
     @property
     def storefront(self) -> str:
         return self._info()["storefront"]
+
+    @property
+    def guid(self) -> str:
+        return self._info()["guid"]
+
+    @property
+    def user_agent(self) -> str:
+        return self._info()["user_agent"]
 
     @property
     def protocol(self) -> str:

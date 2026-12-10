@@ -1,8 +1,8 @@
 #pragma once
 
 #include <array>
-#include <bit>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
 
 namespace apple_auth::detail::data_mask {
@@ -53,8 +53,13 @@ template <class T, class Visitor> T decode(T values, std::uint32_t seed, Visitor
 
 // For aggregates made exclusively of byte fields, such as byte maps.
 template <class T> T decode_bytes(const T& values, std::uint32_t seed) noexcept {
-    static_assert(std::has_unique_object_representations_v<T>);
-    auto bytes = std::bit_cast<std::array<std::uint8_t, sizeof(T)>>(values);
-    return std::bit_cast<T>(decode(bytes, seed));
+    static_assert(std::is_trivially_copyable_v<T> && std::has_unique_object_representations_v<T>);
+    std::array<std::uint8_t, sizeof(T)> bytes;
+    std::memcpy(bytes.data(), &values, sizeof(T));
+    Stream stream(seed);
+    stream.apply(bytes);
+    T result;
+    std::memcpy(&result, bytes.data(), sizeof(T));
+    return result;
 }
 } // namespace apple_auth::detail::data_mask

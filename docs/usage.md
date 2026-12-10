@@ -114,6 +114,22 @@ install layouts are detected automatically. Otherwise set `APPLE_AUTH_LIBRARY`
 to the absolute client library path. Windows can also use `APPLE_AUTH_DLL_DIRS`
 for dependency directories, separated by semicolons.
 
+An extension that statically links the SDK can pass its C function addresses to
+`Library.from_symbols(extension.apple_auth_symbols(), collect_http_timings=False)`.
+The extension supplies a mapping or iterable of `(name, address)` pairs and must
+stay loaded while the library is in use. Pass the resulting `Library` as
+`library=` when creating clients or loading sessions. For either loading method,
+`collect_http_timings=False` disables the observer for all clients created with
+that library. The default continues to record timings in `client.http_timings`.
+
+The Python package includes `apple-roots.pem` for custom HTTPS transports.
+To supplement your transport's default trust store, use
+`context.load_verify_locations(cadata=files(apple_auth).joinpath("apple-roots.pem").read_text(encoding="ascii"))`,
+where `files` is imported from `importlib.resources`.
+
+Use `session.guid` and `session.user_agent` on a `StoreSession` to read its device
+information without serializing the session credentials.
+
 | Operation | API |
 | --- | --- |
 | Create / reopen | `Device.mac(state)`, `Device.iphone(state)`, `Device.windows(state)`, `Device.android(state)` |

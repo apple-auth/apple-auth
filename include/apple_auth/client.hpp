@@ -144,6 +144,8 @@ class StoreSession {
     StoreSession& operator=(const StoreSession&) = delete;
     APPLE_AUTH_CLIENT_EXPORT std::string account_id() const;
     APPLE_AUTH_CLIENT_EXPORT std::string storefront() const;
+    APPLE_AUTH_CLIENT_EXPORT std::string guid() const;
+    APPLE_AUTH_CLIENT_EXPORT std::string user_agent() const;
     APPLE_AUTH_CLIENT_EXPORT StoreProtocol protocol() const;
     APPLE_AUTH_CLIENT_EXPORT Headers headers(const std::string& url) const;
     APPLE_AUTH_CLIENT_EXPORT Bytes plist() const;

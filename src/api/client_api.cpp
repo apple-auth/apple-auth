@@ -545,6 +545,8 @@ aauth_status aauth_store_session_info(const aauth_store_session* session,
         require(session && output);
         copy_buffer(netdetail::bytes(netdetail::Json{{"account_id", session->value.account_id()},
                                                      {"storefront", session->value.storefront()},
+                                                     {"guid", session->value.guid()},
+                                                     {"user_agent", session->value.user_agent()},
                                                      {"protocol", static_cast<int>(session->value.protocol())}}
                                          .dump()),
                     output);

@@ -1,5 +1,6 @@
 #include "client/data/store.hpp"
 #include "client/client_internal.hpp"
+#include "client/native_store_login.hpp"
 #include "client/state_storage.hpp"
 
 #include <algorithm>
@@ -264,13 +265,7 @@ StoreSession StoreSession::from_plist(ByteView data) {
     require(kind == "apple-auth-store" && state.value("version", 0) == 1,
             "Unsupported Store session format");
     const auto id = scalar(state.at("account").at("dsPersonId"));
-    require(!id.empty() && id.size() <= 32 &&
-                std::all_of(id.begin(),
-                            id.end(),
-                            [](unsigned char c) {
-                                return c >= '0' && c <= '9';
-                            }),
-            "Invalid Store account ID");
+    require(netdetail::valid_store_account_id(id), "Invalid Store account ID");
     for (const auto& value : {state.at("account").at("passwordToken").get<std::string>(),
                               state.at("storefront").get<std::string>(),
                               state.at("guid").get<std::string>()}) {
@@ -327,10 +322,20 @@ StoreProtocol StoreSession::protocol() const {
     throw netdetail::Error("Unknown saved Store protocol");
 }
 
+std::string StoreSession::guid() const {
+    require(bool(impl_), "Store session was moved");
+    return impl_->state.at("guid").get<std::string>();
+}
+
+std::string StoreSession::user_agent() const {
+    require(bool(impl_), "Store session was moved");
+    return impl_->state.value("user_agent", std::string(store_agent));
+}
+
 Headers StoreSession::headers(const std::string& url) const {
     require(bool(impl_), "Store session was moved");
     apple_url(url, true);
-    Headers result{{"User-Agent", impl_->state.value("user_agent", std::string(store_agent))},
+    Headers result{{"User-Agent", user_agent()},
                    {"X-Dsid", account_id()},
                    {"X-Token", impl_->state.at("account").at("passwordToken").get<std::string>()},
                    {"X-Apple-Store-Front", storefront()}};
@@ -844,11 +849,16 @@ StoreSession StoreClient::login(const std::string& email,
                                     "Store authentication HTTP " + std::to_string(response.status));
         }
         const auto result = decode_store(response.body);
+        const auto endpoint = apple_url(url, true);
+        const auto action = result.find("action");
         const bool accepted_status =
             (impl_->protocol == StoreProtocol::configurator &&
              result.value("status", Json()) == 0) ||
-            (result.value("m-allowed", false) &&
-             result.value("action", Json::object()).value("kind", "") == "SetUserAndReset");
+            (action != result.end() && action->is_object() &&
+             action->value("kind", Json()) == "SetUserAndReset" &&
+             result.value("m-allowed", Json()) == true) ||
+            (impl_->protocol == StoreProtocol::android_music &&
+             netdetail::actionless_store_login(result, endpoint.host, endpoint.path));
         if (accepted_status && result.contains("dsPersonId") && result.contains("passwordToken")) {
             auto storefront = header(response, "x-set-apple-store-front");
             if (storefront.empty()) {
@@ -861,15 +871,17 @@ StoreSession StoreClient::login(const std::string& email,
                               {"protocol", protocol_name(impl_->protocol)},
                               {"user_agent", impl_->common().at("User-Agent")},
                               {"purchase_url",
-                               "https://" + apple_url(url, true).host +
+                               "https://" + endpoint.host +
                                    "/WebObjects/MZFinance.woa/wa/buyProduct"},
                               {"storefront", storefront},
                               {"cookies", cookies},
                               {"account", result}}));
         }
-        const auto failure = result.value("failureType", std::string());
+        const auto failure = result.contains("failureType") && !result.at("failureType").is_null()
+                                 ? scalar(result.at("failureType")) : std::string();
         const auto error_code =
-            result.contains("errorCode") ? scalar(result.at("errorCode")) : std::string();
+            result.contains("errorCode") && !result.at("errorCode").is_null()
+                ? scalar(result.at("errorCode")) : std::string();
         const bool verification_required =
             error_code == "-22947" ||
             (failure.empty() &&

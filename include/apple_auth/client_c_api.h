@@ -205,6 +205,7 @@ APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_session_save(const aauth_store
                                                                const char* filename);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_session_plist(const aauth_store_session* session,
                                                                 aauth_client_buffer* output);
+// JSON with account_id, storefront, protocol, guid and user_agent.
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_session_info(const aauth_store_session* session,
                                                                aauth_client_buffer* output);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_session_headers(

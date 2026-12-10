@@ -61,7 +61,10 @@ Json decode(CFTypeRef value, unsigned depth) {
         const auto count = CFDataGetLength(data);
         return Json::binary(count ? Bytes(CFDataGetBytePtr(data), CFDataGetBytePtr(data) + count) : Bytes{});
     }
-    if (type == CFBooleanGetTypeID()) return CFBooleanGetValue(static_cast<CFBooleanRef>(value));
+    // CFBooleanGetValue returns Boolean (unsigned char); without the cast nlohmann::json
+    // stores it as a number, so is_boolean()/value(key, false) reject plist booleans.
+    if (type == CFBooleanGetTypeID())
+        return static_cast<bool>(CFBooleanGetValue(static_cast<CFBooleanRef>(value)));
     if (type == CFNumberGetTypeID()) {
         const auto number = static_cast<CFNumberRef>(value);
         if (CFNumberIsFloatType(number)) {

@@ -174,7 +174,7 @@ aauth_client_login(aauth_client* client,
                       const aauth_verification_options* verification,
                       aauth_account_session** output);
 // Optional flags for login_ex(); the original options layout and login ABI are unchanged.
-#define AAUTH_LOGIN_RECOVER_SMS_DELIVERY UINT32_C(1)
+#define AAUTH_LOGIN_RECOVER_SMS_DELIVERY 1U
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_login_ex(
     aauth_client* client, const char* email, const char* password,
     const aauth_verification_options* verification, uint32_t flags,

@@ -55,12 +55,20 @@ class Device:
             raise ValueError("Restore snapshots into an in-memory device")
         self._state = None if in_memory else (Path(state) if state is not None else _new_device_directory()).expanduser().resolve()
         self._library = library if isinstance(library, Library) else Library(library)
-        metadata = (dict(iphone_model=model, ios_version=os_version, ios_build=os_build)
-                    if platform == "iphone" else
-                    dict(mac_model=model, macos_version=os_version, macos_build=os_build))
         if initial_state is not None:
             from .crypto import _decode
             initial_state = _decode(initial_state, self._encryption_key, self._library)
+        has_saved_identity = initial_state is not None or (
+            self._state is not None and (self._state / "identity.json").is_file())
+        if (platform is None and has_saved_identity
+                and any(value is not None for value in (model, os_version, os_build))):
+            # Ask the native identity loader before routing generic OS/model overrides.
+            with self._library.client(self._state, initial_state=initial_state,
+                    transport=transport, clock=clock) as saved:
+                platform = saved.device_info["platform"]
+        metadata = (dict(iphone_model=model, ios_version=os_version, ios_build=os_build)
+                    if platform == "iphone" else
+                    dict(mac_model=model, macos_version=os_version, macos_build=os_build))
         self._client = self._library.client(self._state, initial_state=initial_state, device_platform=platform, **metadata,
             serial_number=serial_number, user_agent=user_agent, client_info=client_info, headers=headers,
             transport=transport, clock=clock)

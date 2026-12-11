@@ -1,4 +1,5 @@
 #include "appstore/internal.hpp"
+#include "client/file_io.hpp"
 #include "crypto/backend.hpp"
 #include <apple_auth/store_core.hpp>
 #include <charconv>
@@ -302,7 +303,8 @@ AppStoreMacPackageInfo unwrap_appstore_mac_package(const Path& source,
     if (!destination.parent_path().empty()) {
         std::filesystem::create_directories(destination.parent_path());
     }
-    const Path temporary = destination.string() + "." + hex(random_bytes(8)) + ".partial";
+    auto temporary = destination;
+    temporary += "." + hex(random_bytes(8)) + ".partial";
     try {
         std::ofstream output(temporary, std::ios::binary);
         require(bool(output), "Cannot create Mac package output");
@@ -321,8 +323,7 @@ AppStoreMacPackageInfo unwrap_appstore_mac_package(const Path& source,
         output.close();
         require(bool(output), "Cannot finalize Mac package");
         const auto result = appstoredetail::inspect_mac_package(temporary);
-        std::filesystem::create_hard_link(temporary, destination);
-        std::filesystem::remove(temporary);
+        move_file_no_replace(temporary, destination);
         return result;
     } catch (...) {
         std::error_code error;

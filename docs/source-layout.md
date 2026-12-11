@@ -21,6 +21,11 @@ neither depends on an HTTP client or archive library. App Store and TestFlight
 clients share archive and download helpers without depending on each other's
 private engines.
 
+`src/client/file_io.cpp` handles exclusive output publication and independent
+copies shared by download, IPA, TestFlight transport and Mac package operations.
+It uses native no-replace renames with an exclusive-copy fallback; file paths
+remain native Unicode paths on Windows.
+
 `<apple_auth/store_core.hpp>` declares the shared public primitives.
 `<apple_auth/testflight_core.hpp>` remains a compatibility include. The existing
 `APPLE_AUTH_WITH_DOWNLOADS` build option continues to enable Store/TestFlight

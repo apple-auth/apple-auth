@@ -1,4 +1,5 @@
 #include "testflight/internal.hpp"
+#include "client/file_io.hpp"
 #include <fstream>
 
 namespace apple_auth::tfdetail {
@@ -17,7 +18,8 @@ unwrap_transport(const Path& source, const Path& destination, View hardware20, V
     if (!destination.parent_path().empty()) {
         std::filesystem::create_directories(destination.parent_path());
     }
-    const Path temporary = destination.string() + "." + hex(random_bytes(8)) + ".partial";
+    auto temporary = destination;
+    temporary += "." + hex(random_bytes(8)) + ".partial";
     std::uint64_t count = 0;
     try {
         std::ofstream output(temporary, std::ios::binary);
@@ -42,8 +44,7 @@ unwrap_transport(const Path& source, const Path& destination, View hardware20, V
         require(input.eof() && count != 0, "Cannot read complete transport input");
         output.close();
         require(bool(output), "Cannot finalize transport output");
-        std::filesystem::create_hard_link(temporary, destination);
-        std::filesystem::remove(temporary);
+        move_file_no_replace(temporary, destination);
     } catch (...) {
         std::error_code error;
         std::filesystem::remove(temporary, error);

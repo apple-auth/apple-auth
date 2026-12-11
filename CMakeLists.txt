@@ -141,6 +141,7 @@ if(APPLE_AUTH_WITH_CLIENT)
         src/api/client_api.cpp
         src/client/client.cpp
         src/client/client_support.cpp
+        src/client/file_io.cpp
         src/client/session_storage.cpp
         src/client/state_storage.cpp
         ${apple_auth_transport}

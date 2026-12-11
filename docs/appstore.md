@@ -177,6 +177,14 @@ accepted. Other dpInfo versions are rejected. The package result includes
 `package_validated=true`, member count and the output SHA-256; the exact original
 asset is retained at `original_path` in the private side directory.
 
+Published iOS IPAs and Mac assets/packages are independent files, not hard links
+to the retained originals. In-place editing or re-signing the destination leaves
+the backup unchanged. Unicode destination names are supported on Windows; libzip
+paths use UTF-8. Outputs do not require hard-link support on the target filesystem.
+Native exclusive rename prevents replacement of an existing destination; its
+exclusive-copy fallback preserves that protection but can expose a partial file
+while copying. See [publication and transport details](full-docs.md#headers-transports-and-concurrency).
+
 For an already saved pair, `unwrap_appstore_mac_package(source, destination,
 hardware6, dp_info88)` performs the same conversion entirely offline.
 `AppStoreMacTransport` in `<apple_auth/store_core.hpp>` exposes just the

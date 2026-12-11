@@ -1,4 +1,5 @@
 #include "client/client_internal.hpp"
+#include "client/file_io.hpp"
 #ifdef APPLE_AUTH_WITH_CURL
 #include <curl/curl.h>
 #endif
@@ -93,7 +94,8 @@ std::uint64_t download_file(const std::string& url, const Path& destination,
     if (!destination.parent_path().empty()) {
         std::filesystem::create_directories(destination.parent_path());
     }
-    const Path temporary = destination.string() + "." + hex(random_bytes(8)) + ".partial";
+    auto temporary = destination;
+    temporary += "." + hex(random_bytes(8)) + ".partial";
     try {
         DownloadResponse response;
         if (transport) {
@@ -115,8 +117,7 @@ std::uint64_t download_file(const std::string& url, const Path& destination,
                     (response.content_length < 0 ||
                      size == static_cast<std::uint64_t>(response.content_length)),
                 "IPA download size differs from the response");
-        std::filesystem::create_hard_link(temporary, destination);
-        std::filesystem::remove(temporary);
+        move_file_no_replace(temporary, destination);
         return size;
     } catch (...) {
         std::error_code error;

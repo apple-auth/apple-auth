@@ -1,5 +1,6 @@
 #include "archive/internal.hpp"
 #include "archive/zip_input.hpp"
+#include "client/file_io.hpp"
 #include <algorithm>
 #include <lzfse.h>
 #include <memory>
@@ -134,7 +135,7 @@ normalize_ipa(const Path& source, const Path& destination, const std::string& ex
         require(!name.empty() && name.front() != '/' &&
                     name.find_first_of("\\:") == std::string::npos,
                 "Unsafe IPA member path");
-        for (const auto& part : Path(name)) {
+        for (const auto& part : Path(std::u8string(name.begin(), name.end()))) {
             require(part != "..", "Unsafe IPA parent path");
         }
         require(names.emplace(name, zip_uint64_t(index)).second, "Duplicate IPA member");
@@ -177,7 +178,7 @@ normalize_ipa(const Path& source, const Path& destination, const std::string& ex
                         path.find('\0') == std::string::npos && path.find("//") == std::string::npos,
                     "Unsafe SINF member path");
             bool sc_info = false;
-            for (const auto& part : Path(path)) {
+            for (const auto& part : Path(std::u8string(path.begin(), path.end()))) {
                 require(part != ".." && part != ".", "Unsafe SINF parent path");
                 sc_info = sc_info || part == "SC_Info";
             }
@@ -190,9 +191,11 @@ normalize_ipa(const Path& source, const Path& destination, const std::string& ex
     if (!destination.parent_path().empty()) {
         std::filesystem::create_directories(destination.parent_path());
     }
-    const Path temporary = destination.string() + "." + hex(random_bytes(8)) + ".partial";
+    auto temporary = destination;
+    temporary += "." + hex(random_bytes(8)) + ".partial";
     try {
-        Archive output(zip_open(temporary.string().c_str(), ZIP_CREATE | ZIP_EXCL, &error),
+        const auto filename = temporary.u8string();
+        Archive output(zip_open(reinterpret_cast<const char*>(filename.c_str()), ZIP_CREATE | ZIP_EXCL, &error),
                        zip_discard);
         require(bool(output), "Cannot create normalized IPA");
         std::vector<Bytes> buffers;
@@ -256,8 +259,7 @@ normalize_ipa(const Path& source, const Path& destination, const std::string& ex
         output.release();
         std::filesystem::permissions(
             temporary, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
-        std::filesystem::create_hard_link(temporary, destination);
-        std::filesystem::remove(temporary);
+        move_file_no_replace(temporary, destination);
     } catch (...) {
         std::error_code code;
         std::filesystem::remove(temporary, code);

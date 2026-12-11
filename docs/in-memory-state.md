@@ -63,6 +63,11 @@ Initializer parameters:
 | `encryptionKey` | `nil`: plaintext sessions and snapshots. A 32-byte key protects automatic account saves and `serializeState()`; pass the same key when restoring. |
 
 Other metadata, header, clock and transport parameters are unchanged.
+Automatic restoration resolves the saved preset before applying a generic model:
+`Device(initialState: iphoneSnapshot, model: "iPhone15,2", iOSVersion: "17.5",
+iOSBuild: "21F79")` updates iOS metadata while requiring the same saved model.
+`Device.open(directory:model:macOSVersion:macOSBuild:iOSVersion:iOSBuild:...)`
+accepts the same metadata overrides for directory-backed devices.
 `directory` is an optional URL and is `nil` for a RAM device.
 `Device(directory: root)` retains file storage; `Device.open(directory:)` still
 requires an existing identity. Login automatically saves account bytes through
@@ -93,6 +98,13 @@ All ordinary device options remain available. `Device(..., in_memory=True,
 initial_state=state)` is the equivalent constructor form. A memory device cannot
 have a state directory; the old `Device.mac()`/`Device.iphone()` default behavior
 still allocates a directory when no path is given.
+
+Restoring an iPhone snapshot can update its OS metadata without repeating
+`platform="iphone"`: `Device.memory(initial_state=iphone_snapshot,
+os_version="17.5", os_build="21F79")`. The saved platform is resolved before
+generic options are applied, including after decryption. This also applies to
+`Device.open(...)` and `AsyncDevice`. The model must match; identity, ADI and
+saved session bytes are preserved, and construction makes no network requests.
 
 `Device.serialize_state()` uses its configured `encryption_key` and includes
 automatically saved account/ordinary Store sessions. For async applications use

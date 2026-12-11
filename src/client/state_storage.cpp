@@ -100,8 +100,12 @@ std::vector<std::string> StateStorage::names() const {
     if (backend_->directory) {
         const auto directory = *backend_->directory / prefix_;
         if (std::filesystem::is_directory(directory)) {
-            for (const auto& entry : std::filesystem::directory_iterator(directory))
-                if (entry.is_regular_file()) result.push_back(entry.path().filename().string());
+            for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+                if (entry.is_regular_file()) {
+                    const auto name = entry.path().filename().u8string();
+                    result.emplace_back(name.begin(), name.end());
+                }
+            }
         }
     } else {
         for (const auto& [key, data] : backend_->records) {

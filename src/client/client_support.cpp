@@ -382,7 +382,8 @@ std::string str(View value) {
 
 Bytes read_file(const Path& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
-    require(bool(file), "Cannot open file: " + path.filename().string());
+    const auto filename = path.filename().u8string();
+    require(bool(file), "Cannot open file: " + std::string(filename.begin(), filename.end()));
     auto size = file.tellg();
     require(size >= 0 && static_cast<std::uint64_t>(size) <= limit, "File size exceeds limit");
     Bytes out(static_cast<std::size_t>(size));

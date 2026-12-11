@@ -136,7 +136,11 @@ HttpResponse CurlTransport::perform(const HttpRequest& request) {
     curl_easy_setopt(handle.get(), CURLOPT_ERRORBUFFER, error_buffer.data());
     curl_easy_setopt(handle.get(), CURLOPT_URL, url.c_str());
     curl_easy_setopt(handle.get(), CURLOPT_HTTPHEADER, list.get());
-    curl_easy_setopt(handle.get(), CURLOPT_CUSTOMREQUEST, method.c_str());
+    if (method == "HEAD") {
+        curl_easy_setopt(handle.get(), CURLOPT_NOBODY, 1L);
+    } else {
+        curl_easy_setopt(handle.get(), CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
     curl_easy_setopt(handle.get(), CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(handle.get(), CURLOPT_TIMEOUT, 90L);
     curl_easy_setopt(handle.get(), CURLOPT_NOSIGNAL, 1L);
@@ -173,7 +177,8 @@ HttpResponse CurlTransport::perform(const HttpRequest& request) {
     // Schannel uses the Windows root store by default. Other backends may opt
     // into the host store in addition to the supplied Apple CA bundle.
     curl_easy_setopt(handle.get(), CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
-    if (method != "GET") {
+    if (method != "HEAD" &&
+        (!body.empty() || method == "POST" || method == "PUT" || method == "PATCH")) {
         curl_easy_setopt(handle.get(),
                          CURLOPT_POSTFIELDS,
                          body.empty() ? "" : reinterpret_cast<const char*>(body.data()));

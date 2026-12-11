@@ -194,6 +194,11 @@ Omit `state` to allocate a local directory.
 Use context managers; serialize synchronous operations on each device.
 `Device.iphone()` accepts `model`, `ios`, `build` and `serial_number` and keeps
 Mac ADI for provisioning. Supply the iOS build when changing the OS version.
+`Device.open("my-iphone", os_version="17.5", os_build="21F79")` detects the saved
+iPhone preset before routing OS options. The same applies to `AsyncDevice` and
+`Device.memory(initial_state=iphone_snapshot, ...)`, including encrypted snapshots
+with their `encryption_key`. Model, identity, ADI and saved sessions remain bound
+to the existing device. See [automatic reopening examples](full-docs.md#account-authentication).
 Reopen the same directory to update macOS/iOS metadata while retaining the device
 ID, hardware binding, provisioning and saved account sessions. The model, platform
 and serial number must remain the same. Close the previous instance first.

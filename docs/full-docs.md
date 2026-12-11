@@ -238,6 +238,33 @@ with Device.mac("my-macbook", macos="27.2", build="26B123") as device:
     print(device.info)
 ```
 
+Automatic reopening also routes generic metadata to the saved platform:
+
+```python
+with Device.open("my-iphone", os_version="17.5", os_build="21F79") as device:
+    print(device.info)
+with Device.memory(initial_state=iphone_snapshot, os_version="17.5", os_build="21F79") as device:
+    print(device.info)
+```
+
+The Python `Device` / `AsyncDevice` wrappers resolve the saved identity before
+routing `model`, `os_version` and `os_build`. Protected snapshots are decrypted
+with the supplied `encryption_key` first. Swift similarly routes `model` to the
+saved iPhone or Mac preset when restoring with `.automatic`; `iOSVersion` /
+`iOSBuild` remain distinct from `macOSVersion` / `macOSBuild`:
+
+```swift
+let restored = try Device(initialState: iphoneSnapshot, model: "iPhone15,2",
+                          iOSVersion: "17.5", iOSBuild: "21F79")
+let reopened = try Device.open(directory: iphoneDirectory, model: "iPhone15,2",
+                               iOSVersion: "17.5", iOSBuild: "21F79")
+// Close each device with `try await ...close()` when finished.
+```
+
+The supplied model must match the saved model. These operations preserve the
+device ID, hardware binding, ADI and saved account/Store bytes and make no HTTP
+requests during construction. Explicit platform mismatches remain errors.
+
 ```python
 import asyncio
 from apple_auth import AsyncDevice
@@ -976,6 +1003,11 @@ repeated response headers, especially `Set-Cookie`. Python supports custom
 transports/clocks through `Device` or `Library().client(...)`; the latter exposes
 `http_timings` when `Library(collect_http_timings=True)` is selected.
 Swift accepts async `HTTPTransport` with URLSession as the default.
+The built-in curl transport uses `CURLOPT_NOBODY` for HEAD, returning headers
+without waiting for a body even when `Content-Length` describes a nonempty
+resource. Empty DELETE requests do not acquire a form content type; empty
+POST/PUT/PATCH requests still send a zero-length body. Custom transports must
+provide the same HEAD semantics.
 Custom HTTP transports handle session/catalog/metadata requests; the separate
 download transport writes CDN responses to files. Store/TF authentication headers
 and cookies are not forwarded to the CDN.
@@ -1055,6 +1087,22 @@ a regular nonempty file no larger than 16 GiB, and a matching length when suppli
 It publishes the result without overwriting an existing file, and removes partial
 files when the callback fails or validation fails. Existing Store metadata and
 archive validation still run after the transfer.
+
+Download, IPA normalization and transport/package outputs use native paths;
+libzip receives UTF-8 filenames, including on Windows. Temporary paths stay
+beside the destination without converting UTF-16 paths through an ANSI code page.
+Publishing uses an exclusive rename (`MoveFileExW` without replacement on
+Windows, `renamex_np(RENAME_EXCL)` on Apple, `renameat2(RENAME_NOREPLACE)` on
+Linux). Hard links are not required. When exclusive rename is unsupported or
+the paths cross filesystems, the fallback creates the destination exclusively
+and copies it, preserving existing paths and cleaning partial files on errors.
+That fallback can expose an incomplete destination while copying; it does not
+offer atomic visibility or crash recovery.
+
+App Store downloads retain independent copies in `material_directory`, including
+the original CDN asset. Editing or re-signing the published destination in place
+does not modify those retained files. This independence costs an additional copy
+of the published asset.
 
 C callbacks return zero on success or nonzero on failure/cancellation, and fill
 `aauth_download_response`. Their context and function must remain alive while
@@ -1446,9 +1494,9 @@ disables the optional expected-bundle match while retaining archive checks.
 | `directory` | `nil` | RAM when omitted; a local file URL selects persistent storage. |
 | `initialState` | `nil` | Snapshot `Data` to restore into RAM; cannot be combined with `directory`. Uses `encryptionKey` when protected. |
 | `platform` | `nil` | Mac for a new device, saved preset for an initial snapshot. Explicit `.automatic`, `.windows`, `.mac`, `.iphone`, `.android` remain available. |
-| `model` | `nil` | `"MacBookAir10,1"` for Mac, `"iPhone12,1"` for iPhone. |
+| `model` | `nil` | `"MacBookAir10,1"` for Mac, `"iPhone12,1"` for iPhone. Automatic reopening/restoration routes it using the saved preset; it must match the saved model. |
 | `macOSVersion`, `macOSBuild` | `nil` | `"14.4.1"`, `"23E224"`; leave `nil` for other presets. |
-| `iOSVersion`, `iOSBuild` | `nil` | `"17.4.1"`, `"21E236"` with `.iphone`; leave `nil` for other presets. |
+| `iOSVersion`, `iOSBuild` | `nil` | `"17.4.1"`, `"21E236"` for an explicit or saved iPhone preset; leave `nil` for other presets. Also accepted by `Device.open`. |
 | `serialNumber` | `nil` | Optional explicit serial, e.g. `"DEMO-MAC-001"`; same limits as Python. |
 | `transport` | `nil` | Async `HTTPTransport`; default private URLSession. |
 | `userAgent`, `clientInfo` | `nil` | Device-profile header shortcuts; empty strings use defaults. Protocol-specific headers can replace them; `headers` takes final priority. |

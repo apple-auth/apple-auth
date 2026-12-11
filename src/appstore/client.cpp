@@ -1,5 +1,6 @@
 #include "appstore/data/protocol.hpp"
 #include "appstore/internal.hpp"
+#include "client/file_io.hpp"
 #include "client/data/store.hpp"
 #include "crypto/backend.hpp"
 #include <algorithm>
@@ -83,8 +84,9 @@ std::string file_digest(const Path& path, mbedtls_md_type_t type) {
 
 void validate_ipa(const Path& file, AppStoreIosDownload& result) {
     int error = 0;
+    const auto filename = file.u8string();
     std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
-        zip_open(file.string().c_str(), ZIP_RDONLY | ZIP_CHECKCONS, &error), zip_discard);
+        zip_open(reinterpret_cast<const char*>(filename.c_str()), ZIP_RDONLY | ZIP_CHECKCONS, &error), zip_discard);
     require(bool(archive), "Cannot open App Store IPA");
     const auto count = zip_get_num_entries(archive.get(), 0);
     require(count > 0 && count <= 1000000, "Invalid IPA record count");
@@ -129,7 +131,7 @@ void validate_ipa(const Path& file, AppStoreIosDownload& result) {
         require(!name.empty() && name.front() != '/' &&
                     name.find_first_of("\\:") == std::string::npos,
                 "Unsafe IPA path");
-        for (const auto& part : Path(name)) {
+        for (const auto& part : Path(std::u8string(name.begin(), name.end()))) {
             require(part != "..", "Unsafe IPA parent path");
         }
         require(names.insert(name).second, "Duplicate IPA member");
@@ -407,7 +409,8 @@ AppStoreIosDownload AppStoreIosClient::download(std::uint64_t app_id, const Path
     AppStoreIosDownload result;
     result.offer = selected;
     result.path = destination;
-    result.material_directory = destination.string() + ".appstore-" + hex(random_bytes(8));
+    result.material_directory = destination;
+    result.material_directory += ".appstore-" + hex(random_bytes(8));
     std::filesystem::create_directories(result.material_directory);
     std::filesystem::permissions(result.material_directory, std::filesystem::perms::owner_all);
     write_private(result.material_directory / "download-metadata.plist", encode_plist(metadata));
@@ -436,7 +439,7 @@ AppStoreIosDownload AppStoreIosClient::download(std::uint64_t app_id, const Path
     }
     const auto& output = sinfs.empty() ? source : personalized;
     result.sha256 = file_digest(output, MBEDTLS_MD_SHA256);
-    std::filesystem::create_hard_link(output, destination);
+    copy_file_no_replace(output, destination);
     return result;
 }
 
@@ -638,7 +641,8 @@ AppStoreMacClient::Impl::download(std::uint64_t id, const Path& destination, boo
     result.offer = selected;
     result.path = destination;
     result.version = item.at("metadata").value("bundleShortVersionString", std::string());
-    result.material_directory = destination.string() + ".appstore-" + hex(random_bytes(8));
+    result.material_directory = destination;
+    result.material_directory += ".appstore-" + hex(random_bytes(8));
     std::filesystem::create_directories(result.material_directory);
     std::filesystem::permissions(result.material_directory, std::filesystem::perms::owner_all);
     write_private(result.material_directory / "download-metadata.plist", encode_plist(response));
@@ -678,7 +682,7 @@ AppStoreMacClient::Impl::download(std::uint64_t id, const Path& destination, boo
             dp_info.empty() ? appstoredetail::inspect_mac_package(source)
                             : unwrap_appstore_mac_package(source, destination, hardware, dp_info);
         if (dp_info.empty()) {
-            std::filesystem::create_hard_link(source, destination);
+            copy_file_no_replace(source, destination);
         }
         result.bytes = checked.bytes;
         result.members = checked.members;
@@ -686,7 +690,7 @@ AppStoreMacClient::Impl::download(std::uint64_t id, const Path& destination, boo
         result.transport_wrapped = false;
         result.package_validated = true;
     } else {
-        std::filesystem::create_hard_link(source, destination);
+        copy_file_no_replace(source, destination);
     }
     return result;
 }

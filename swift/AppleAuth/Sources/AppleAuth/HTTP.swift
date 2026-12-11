@@ -16,6 +16,7 @@ internal final class NetworkTicket: @unchecked Sendable {
 }
 
 internal final class SystemHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private static let cookieSeparator = try! NSRegularExpression(pattern: #",(?=\s*[^;,=\s]+\s*=)"#)
     private final class Pending {
         let continuation: CheckedContinuation<HTTPResponse, Error>
         var response: HTTPURLResponse?
@@ -102,8 +103,7 @@ internal final class SystemHTTP: NSObject, URLSessionDataDelegate, @unchecked Se
                 return
             }
             if name.lowercased() == "set-cookie" {
-                let separator = try! NSRegularExpression(pattern: #",(?=\s*[^;,=\s]+\s*=)"#)
-                let separated = separator.stringByReplacingMatches(in: text,
+                let separated = Self.cookieSeparator.stringByReplacingMatches(in: text,
                     range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
                 headers += separated.split(separator: "\n").map { HTTPHeader(name, $0.trimmingCharacters(in: .whitespaces)) }
             } else { headers.append(HTTPHeader(name, text)) }

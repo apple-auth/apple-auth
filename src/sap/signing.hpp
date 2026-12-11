@@ -1,4 +1,5 @@
 #pragma once
+#include "crypto/aes128.hpp"
 #include "crypto.hpp"
 
 #include <algorithm>
@@ -51,13 +52,13 @@ inline Bytes assemble_signature(const Block& nonce, const Block& authenticator, 
 inline Block
 request_authenticator(const Block& session_key, const Block& nonce, View session_blob, View body) {
     const auto message = authenticator_message(session_blob, body);
-    const auto schedule = ::apple_auth::detail::expand_aes128_key(session_key);
+    ::apple_auth::detail::Aes128Cipher cipher(session_key, false);
     Block previous = nonce;
     for (std::size_t offset = 0; offset < message.size(); offset += 16) {
         for (std::size_t byte = 0; byte < 16; ++byte) {
             previous[byte] ^= message[offset + byte];
         }
-        previous = ::apple_auth::detail::decrypt_aes128_block(previous, schedule);
+        previous = cipher.process(previous);
     }
     return previous;
 }

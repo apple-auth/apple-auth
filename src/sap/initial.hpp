@@ -1,4 +1,5 @@
 #pragma once
+#include "crypto/aes128.hpp"
 #include "crypto.hpp"
 
 #include <algorithm>
@@ -30,8 +31,8 @@ encrypt_initial_payload(std::span<const std::uint8_t> loader_key,
     std::copy(loader_key.begin(), loader_key.end(), plaintext.begin() + 5);
     std::copy(payload_nonce.begin(), payload_nonce.end(), plaintext.begin() + 21);
     std::copy(padding.begin(), padding.end(), plaintext.begin() + 37);
-    const auto schedule = ::apple_auth::detail::expand_aes128_key(
-        std::span<const std::uint8_t, 16>(transport_key.data(), 16));
+    ::apple_auth::detail::Aes128Cipher cipher(
+        std::span<const std::uint8_t, 16>(transport_key.data(), 16), true);
     ::apple_auth::detail::AesBlock previous{};
     std::copy(iv.begin(), iv.end(), previous.begin());
     for (unsigned offset = 0; offset < 48; offset += 16) {
@@ -39,7 +40,7 @@ encrypt_initial_payload(std::span<const std::uint8_t> loader_key,
         for (unsigned byte = 0; byte < 16; ++byte) {
             block[byte] = plaintext[offset + byte] ^ previous[byte];
         }
-        previous = ::apple_auth::detail::encrypt_aes128_block(block, schedule);
+        previous = cipher.process(block);
         std::copy(previous.begin(), previous.end(), ciphertext.begin() + offset);
     }
     return ciphertext;

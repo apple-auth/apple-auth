@@ -60,7 +60,8 @@ See the [complete profile schema](full-docs.md#testflight-profile).
 
 To reuse an existing PET, load it with `AccountSession::load()` and call
 `login_store_with_pet()` directly. This method never runs GrandSlam or refreshes
-PET. It verifies the saved account/token pair and expiry before making requests.
+PET. It verifies the saved account/token pair and any supplied expiry before
+making requests. Missing/zero expiry means unknown; Apple still decides validity.
 The Store account identifier comes from GSA **DsPrsId**; `account_id` is ADSID.
 Store anisette and GrandSlam device headers are generated separately.
 

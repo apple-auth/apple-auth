@@ -1,17 +1,18 @@
 #include "adi/data/tables.hpp"
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 #include "data_mask.hpp"
 
 namespace apple_auth::detail {
 AesBlock compute_otp_mac(const OtpHashes& hashes, std::span<const std::uint8_t, 16> device_key) {
-    const auto schedule = expand_aes128_key(device_key);
+    Aes128Cipher cipher(device_key, true);
     AesBlock state{};
     for (const auto& hash : hashes) {
         for (std::size_t offset = 0; offset < hash.size(); offset += state.size()) {
             for (std::size_t byte = 0; byte < state.size(); ++byte) {
                 state[byte] ^= hash[offset + byte];
             }
-            state = encrypt_aes128_block(state, schedule);
+            state = cipher.process(state);
         }
     }
     return state;
@@ -22,7 +23,7 @@ std::vector<std::uint8_t> decode_store_secondary(std::span<const std::uint8_t> i
     if (input.size() % 16 != 0) {
         throw std::invalid_argument("Secondary cipher input must contain complete AES blocks");
     }
-    const auto schedule = expand_aes128_key(parameters.key);
+    Aes128Cipher cipher(parameters.key, false);
     auto previous = parameters.iv;
     std::vector<std::uint8_t> output(input.size());
     for (std::size_t offset = 0; offset < input.size(); offset += 16) {
@@ -30,7 +31,7 @@ std::vector<std::uint8_t> decode_store_secondary(std::span<const std::uint8_t> i
         for (std::size_t index = 0; index < ciphertext.size(); ++index) {
             ciphertext[index] = input[offset + index];
         }
-        const auto plaintext = decrypt_aes128_block(ciphertext, schedule);
+        const auto plaintext = cipher.process(ciphertext);
         for (std::size_t index = 0; index < plaintext.size(); ++index) {
             const auto decoded = static_cast<std::uint8_t>(plaintext[index] ^ previous[index] ^
                                                            parameters.whitening[index]);
@@ -267,13 +268,13 @@ std::vector<std::uint8_t> decode_gsa_secondary(std::span<const std::uint8_t> cip
     if (ciphertext.empty() || ciphertext.size() % 16 != 0) {
         throw std::invalid_argument("GrandSlam secondary input needs complete AES blocks");
     }
-    const auto schedule = expand_aes128_key(parameters.key);
+    Aes128Cipher cipher(parameters.key, false);
     auto previous = parameters.iv;
     std::vector<std::uint8_t> output(ciphertext.size());
     for (std::size_t offset = 0; offset < ciphertext.size(); offset += 16) {
         AesBlock block{};
         std::copy_n(ciphertext.begin() + offset, block.size(), block.begin());
-        const auto plaintext = decrypt_aes128_block(block, schedule);
+        const auto plaintext = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             const auto value = static_cast<std::uint8_t>(plaintext[index] ^ previous[index] ^
                                                          parameters.whitening[index]);

@@ -333,7 +333,20 @@ APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_appstore_mac_client_offer(
 APPLE_AUTH_CLIENT_EXPORT aauth_status
 aauth_appstore_mac_client_download(aauth_appstore_mac_client *client, uint64_t app_id,
                                    const char *path, int package, aauth_client_buffer *output);
-// Offline helpers; hardware must match the original download metadata.
+// Store core helpers are available without APPLE_AUTH_WITH_DOWNLOADS or curl.
+typedef enum aauth_store_transport_kind {
+    AAUTH_STORE_TRANSPORT_TESTFLIGHT = 0,
+    AAUTH_STORE_TRANSPORT_APPSTORE_MAC = 1
+} aauth_store_transport_kind;
+typedef struct aauth_store_transport aauth_store_transport;
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_transport_create(
+    aauth_store_transport_kind kind, const uint8_t* hardware, size_t hardware_size,
+    const uint8_t* dp_info, size_t dp_info_size, aauth_store_transport** output);
+// In-place; consecutive chunks must be 32768 bytes except the final shorter chunk.
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_transport_decrypt_chunk(
+    aauth_store_transport* transport, uint8_t* data, size_t size);
+APPLE_AUTH_CLIENT_EXPORT void aauth_store_transport_free(aauth_store_transport* transport);
+// Hardware must match the original download metadata.
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_generate_kbsync(uint64_t dsid, const uint8_t *hardware,
                                                             size_t hardware_size,
                                                             const uint8_t *entropy,

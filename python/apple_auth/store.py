@@ -301,6 +301,41 @@ class AppStoreMacClient(_StoreOwner):
         return json.loads(self._bytes("aauth_appstore_mac_client_download", _app_id(app_id), _path(destination), 1))
 
 
+class StoreTransport(_NativeClient):
+    """Remove dpInfo transport per chunk, preserving FairPlay content encryption.
+
+    Feed consecutive chunks of 32768 bytes; only the last chunk may be shorter.
+    Available without the downloads feature. Serialize calls and close when done.
+    """
+    _free_name = "aauth_store_transport_free"
+
+    def __init__(self, hardware, dp_info, *, kind="testflight", library=None):
+        kinds = ("testflight", "appstore_mac")
+        if kind not in kinds:
+            raise ValueError(f"kind must be one of {kinds}")
+        library = library if isinstance(library, Library) else Library(library)
+        self._init_callbacks(library)
+        raw, size = _data(hardware)
+        info, info_size = _data(dp_info)
+        try:
+            self._check(library._function("aauth_store_transport_create")(
+                kinds.index(kind), raw, size, info, info_size, c.byref(self._handle)))
+        except BaseException:
+            self.close()
+            raise
+
+    def decrypt_chunk(self, data: bytes) -> bytes:
+        self._prepare()
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("data must contain bytes")
+        data = bytes(data)
+        if not 0 < len(data) <= 32768:
+            raise ValueError("Transport chunks must contain 1..32768 bytes")
+        raw, size = _data(data)
+        self._check(self._library._function("aauth_store_transport_decrypt_chunk")(self._handle, raw, size))
+        return bytes(raw)
+
+
 def generate_kbsync(dsid, hardware, entropy=b"", *, library=None):
     library = library if isinstance(library, Library) else Library(library)
     raw, size = _data(hardware)

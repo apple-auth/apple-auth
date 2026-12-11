@@ -50,7 +50,8 @@ add_library(apple_auth
     src/crypto/session_crypto.cpp
     src/crypto/srp.cpp
     src/sap/session.cpp
-    src/sap/certificate.cpp)
+    src/sap/certificate.cpp
+    src/store/core.cpp)
 add_library(apple_auth::core ALIAS apple_auth)
 set_target_properties(apple_auth PROPERTIES EXPORT_NAME core VERSION ${PROJECT_VERSION} SOVERSION 0
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
@@ -101,9 +102,6 @@ if(APPLE_AUTH_SANITIZERS)
 endif()
 
 set(apple_auth_install_targets apple_auth)
-if(APPLE_AUTH_WITH_DOWNLOADS)
-    target_sources(apple_auth PRIVATE src/store/core.cpp)
-endif()
 if(APPLE_AUTH_WITH_CLIENT)
     if(APPLE_AUTH_WITH_CURL)
         find_package(CURL 7.85 REQUIRED)
@@ -265,7 +263,7 @@ install(TARGETS ${apple_auth_install_targets} EXPORT apple_authTargets
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES include/apple_auth/core.hpp include/apple_auth/c_api.h include/apple_auth/srp.hpp
-    include/apple_auth/session_crypto.hpp
+    include/apple_auth/session_crypto.hpp include/apple_auth/store_core.hpp include/apple_auth/testflight_core.hpp
     ${CMAKE_CURRENT_BINARY_DIR}/include/apple_auth/export.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/apple_auth)
 if(APPLE_AUTH_WITH_CLIENT)
     install(FILES include/apple_auth/client.hpp include/apple_auth/client_c_api.h ${CMAKE_CURRENT_BINARY_DIR}/include/apple_auth/client_export.h
@@ -277,8 +275,7 @@ if(APPLE_AUTH_WITH_CLIENT)
         DESTINATION ${CMAKE_INSTALL_DATADIR}/apple_auth/examples)
 endif()
 if(APPLE_AUTH_WITH_DOWNLOADS)
-    install(FILES include/apple_auth/store_core.hpp include/apple_auth/testflight_core.hpp
-        include/apple_auth/testflight.hpp include/apple_auth/appstore.hpp
+    install(FILES include/apple_auth/testflight.hpp include/apple_auth/appstore.hpp
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/apple_auth)
     install(FILES ${lzfse_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/apple_auth/licenses RENAME LZFSE.txt)
 endif()

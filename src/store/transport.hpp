@@ -1,5 +1,6 @@
 #pragma once
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 #include "store/data/transport.hpp"
 #include <algorithm>
 #include <array>
@@ -15,12 +16,12 @@ struct Parameters {
 inline Parameters derive_parameters_for_profile(std::span<const std::uint8_t> hardware,
                                                 std::span<const std::uint8_t, 88> dp_info,
                                                 const FixedProfile& profile) {
-    const auto schedule = expand_aes128_key(profile.key);
+    Aes128Cipher fixed_cipher(profile.key, true);
     const auto fixed_encrypt = [&](AesBlock input) {
         for (std::size_t i = 0; i < 16; ++i) {
             input[i] ^= profile.input_mask[i];
         }
-        auto output = encrypt_aes128_block(input, schedule);
+        auto output = fixed_cipher.process(input);
         for (std::size_t i = 0; i < 16; ++i) {
             output[i] ^= profile.output_mask[i];
         }
@@ -44,13 +45,13 @@ inline Parameters derive_parameters_for_profile(std::span<const std::uint8_t> ha
         }
         chain = fixed_encrypt(chain);
     }
-    const auto wrapping_schedule = expand_aes128_key(chain);
+    Aes128Cipher wrapping_cipher(chain, false);
     std::copy_n(dp_info.begin() + 40, 16, chain.begin());
     std::array<AesBlock, 2> output{};
     for (std::size_t index = 0; index < 2; ++index) {
         AesBlock cipher{};
         std::copy_n(dp_info.begin() + 56 + 16 * index, 16, cipher.begin());
-        output[index] = decrypt_aes128_block(cipher, wrapping_schedule);
+        output[index] = wrapping_cipher.process(cipher);
         for (std::size_t i = 0; i < 16; ++i) {
             output[index][i] ^= chain[i];
         }

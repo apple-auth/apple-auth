@@ -34,6 +34,7 @@ native signatures; the focused guides linked below cover protocol internals.
 | Developer Services token and headers | Yes | Yes | Yes | Yes | No command |
 | Android Apple Music Store login and signed requests | Yes | Yes | Yes | `StoreClient` | No command |
 | Mac PET to Mac Accounts Store login | Yes | Yes | Yes | `Device.loginStoreWithPET` | `apple-auth-store` |
+| Offline kbSync and dpInfo chunks | Core | Regular client | `StoreTransport` | `StoreSupport`, `StoreTransport` | No separate command |
 | Configurator password/2FA to iOS Store login | Yes | Yes | `StoreClient` | `StoreClient` | `apple-auth-store` |
 | TestFlight session, catalog, metadata and beta IPA | Optional | Optional | Optional | Optional | `apple-auth-testflight` |
 | iOS App Store catalog, metadata, free license and IPA | Optional | Optional | Optional | Optional | `apple-auth-appstore` |
@@ -508,8 +509,9 @@ apple-auth-store mac-pet-login mac-device name@example.invalid mac-device/accoun
 
 In C++, select `DevicePlatform::mac`, obtain or load an `AccountSession`, then
 call `Client::login_store_with_pet(email, account)` and `StoreSession::save()`.
-That method requires a matching, unexpired PET and never obtains or refreshes
-one. The lower-level API is `StoreClient` with `StoreProtocol::macos_accounts`
+That method requires a matching PET and never obtains or refreshes one. Supplied
+expiry is checked locally; omitted or zero expiry is treated as unknown, with
+acceptance left to Apple. The lower-level API is `StoreClient` with `StoreProtocol::macos_accounts`
 and `login_with_pet(email, account, fresh_device_headers_callback)`.
 
 The Store identifier is GrandSlam `DsPrsId`; `AccountSession::account_id` is ADSID.
@@ -782,9 +784,52 @@ download results return dictionaries with the C++ result fields. Offline helpers
 Pass a shared `Library` instance when combining native handles across standalone
 clients. Session-based download factories reuse the session's library by default.
 All clients accept custom `transport` and header options; the Store client also
-accepts `clock`. `Library().features` reports `store_protocols` and `downloads`.
+accepts `clock`. `Library().features` reports `store_protocols`, `store_core` and `downloads`.
 Older native libraries can still serve existing Python APIs; new methods require
 rebuilding the native library.
+
+### Offline Store core
+
+`generate_kbsync`, `TestFlightTransport` and `AppStoreMacTransport` are always
+part of C++ `apple_auth::core`, including `APPLE_AUTH_WITH_CLIENT=OFF` builds.
+They use Mbed TLS without HTTP, curl, libzip, zlib or LZFSE. Their public header
+is `<apple_auth/store_core.hpp>` (`testflight_core.hpp` is a compatibility include).
+
+C, Python and Swift expose kbSync and chunk transforms through the regular
+client library, with `APPLE_AUTH_WITH_DOWNLOADS=OFF` and `APPLE_AUTH_WITH_CURL=OFF`
+supported. File helpers that validate or normalize an IPA/package still require
+downloads. `features["store_core"]` reports the standalone helpers separately.
+
+```python
+from apple_auth import StoreTransport, generate_kbsync
+
+packet = generate_kbsync(dsid, hardware20)  # Fresh CSPRNG entropy by default.
+with StoreTransport(hardware20, dp_info88) as transport:
+    # Read full 32768-byte chunks, except the last shorter chunk.
+    while chunk := source.read(32768):
+        destination.write(transport.decrypt_chunk(chunk))
+# Mac assets: StoreTransport(hardware6, dp_info88, kind="appstore_mac").
+```
+
+`StoreTransport.decrypt_chunk()` returns new bytes; `close()` is idempotent and
+closed handles reject calls. Serialize operations on a Python instance. C uses
+`aauth_store_transport_create(kind, hardware, hardware_size, dp_info, 88, &handle)`,
+`aauth_store_transport_decrypt_chunk(handle, mutable_bytes, size)` in place and
+`aauth_store_transport_free(handle)`. Kinds are `AAUTH_STORE_TRANSPORT_TESTFLIGHT`
+and `AAUTH_STORE_TRANSPORT_APPSTORE_MAC`. Each chunk must contain 1..32768 bytes;
+the caller preserves the protocol's 32768-byte boundaries.
+
+```swift
+let transport = try StoreTransport(kind: .testFlight, hardware: hardware20, dpInfo: dpInfo88)
+defer { transport.close() }
+let plainChunk = try transport.decryptChunk(cipherChunk)
+// Mac assets use kind: .appStoreMac and the original hardware6.
+let packet = try StoreSupport.generateKBSync(dsid: dsid, hardware: hardware20)
+```
+
+Swift serializes handle operations and returns a new `Data`. Chunk transforms
+remove dpInfo transport only and preserve FairPlay content encryption. They do
+not perform ZIP/XAR validation; use the download-enabled file helpers for that.
 
 ### Embedding Python bindings in an extension
 
@@ -2182,7 +2227,7 @@ both targets support `add_subdirectory(apple-auth)`.
 | [core.hpp](../include/apple_auth/core.hpp) | `Profile`, `ProvisioningSession`, OTP, hardware binding, `SapSession` |
 | [srp.hpp](../include/apple_auth/srp.hpp) | GrandSlam SRP handshake/proof primitives |
 | [client.hpp](../include/apple_auth/client.hpp) | `Client`, account/Developer/Store sessions, `StoreClient`, transports |
-| [store_core.hpp](../include/apple_auth/store_core.hpp) | Optional kbSync and TF/Mac Store transport transforms |
+| [store_core.hpp](../include/apple_auth/store_core.hpp) | Always-built kbSync and TF/Mac Store transport transforms |
 | [testflight.hpp](../include/apple_auth/testflight.hpp) | TF session, catalog, metadata, IPA download and offline file helpers |
 | [appstore.hpp](../include/apple_auth/appstore.hpp) | iOS/macOS Store clients and offline Mac package conversion |
 | [c_api.h](../include/apple_auth/c_api.h) | Core profile/provisioning/SRP C functions |

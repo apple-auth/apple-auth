@@ -1,5 +1,6 @@
 #pragma once
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 #include "codecs.hpp"
 #include <array>
 #include <cstddef>
@@ -17,7 +18,7 @@ struct InnerCipherParameters {
 
 inline std::array<std::uint8_t, 176> encrypt_inner176(std::span<const std::uint8_t, 176> input,
                                                       const InnerCipherParameters& parameters) {
-    const auto schedule = expand_aes128_key(parameters.key);
+    Aes128Cipher cipher(parameters.key, true);
     auto previous = parameters.iv;
     std::array<std::uint8_t, 176> output{};
     for (std::size_t offset = 0; offset < output.size(); offset += 16) {
@@ -26,7 +27,7 @@ inline std::array<std::uint8_t, 176> encrypt_inner176(std::span<const std::uint8
             block[index] = input[offset + index] ^ input_mask[index] ^
                            parameters.input_whitening[index] ^ previous[index];
         }
-        previous = encrypt_aes128_block(block, schedule);
+        previous = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             output[offset + index] =
                 previous[index] ^ parameters.output_whitening[index] ^ output_mask[index];

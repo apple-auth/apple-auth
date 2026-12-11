@@ -1,4 +1,5 @@
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 #include "crypto/backend.hpp"
 
 #include <climits>
@@ -369,14 +370,14 @@ ProvisioningSession::ProvisioningSession(ByteView challenge,
         const auto material = detail::decode_provisioning_spim_material(fields.encrypted_material,
                                                                         response.response.spim);
         const auto key = detail::decode_provisioning_response_key(material, response.response.key);
-        const auto schedule = detail::expand_aes128_key(key);
+        detail::Aes128Cipher aes(key, true);
         Bytes cipher(144);
         auto previous = entropy.nonce;
         for (unsigned offset = 0; offset < 144; offset += 16) {
             for (unsigned byte = 0; byte < 16; ++byte) {
                 previous[byte] ^= impl_->start.body[offset + byte];
             }
-            previous = detail::encrypt_aes128_block(previous, schedule);
+            previous = aes.process(previous);
             std::copy(previous.begin(), previous.end(), cipher.begin() + offset);
         }
         const auto parameter = detail::decrypt_provisioning_digest_parameter(

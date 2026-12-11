@@ -1,4 +1,5 @@
 #include "client/client_internal.hpp"
+#include "client/sensitive.hpp"
 #include "crypto/backend.hpp"
 #include <algorithm>
 #include <cctype>
@@ -172,7 +173,9 @@ Json grandslam_login(const std::string& email,
                     View body,
                     const Headers& headers,
                     const std::string& method = "POST") {
-        return transport(HttpRequest{url, method, headers, Bytes(body.begin(), body.end())});
+        HttpRequest request{url, method, headers, Bytes(body.begin(), body.end())};
+        WipeRequest wipe_request{request};
+        return transport(request);
     };
     require(!email.empty() && !password.empty(), "Apple ID and password are required");
     const auto urls =
@@ -184,6 +187,7 @@ Json grandslam_login(const std::string& email,
             headers = authentication_headers(fresh_headers, clock());
             fields["cpd"] = client_data(headers);
             auto body = encode_plist(Json{{"Header", {{"Version", "1.0.1"}}}, {"Request", fields}});
+            crypto::WipeOnExit wipe_body(body);
             auto response = http(service_url, body, headers);
             require(response.status == 200, "GrandSlam HTTP " + std::to_string(response.status));
             const auto operation = fields.value("o", std::string("request"));
@@ -307,27 +311,18 @@ Json grandslam_login(const std::string& email,
                             ")");
             }
             auto code = two_factor();
-            code.erase(std::remove_if(code.begin(),
-                                      code.end(),
-                                      [](unsigned char byte) {
-                                          return std::isspace(byte);
-                                      }),
-                       code.end());
-
-            struct WipeCode {
-                std::string& value;
-
-                ~WipeCode() {
-                    crypto::wipe(value.data(), value.size());
-                }
-            } wipe{code};
+            crypto::WipeOnExit wipe_code(code);
+            normalize_verification_code(code);
 
             require(code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos,
                     "2FA must contain six digits");
-            const auto payload = bytes(Json{{"phoneNumber", {{"id", phone_id}}},
-                                            {"mode", "sms"},
-                                            {"securityCode", {{"code", code}}}}
-                                           .dump());
+            Json fields{{"phoneNumber", {{"id", phone_id}}}, {"mode", "sms"},
+                        {"securityCode", {{"code", code}}}};
+            crypto::WipeOnExit wipe_field(fields.at("securityCode").at("code").get_ref<std::string&>());
+            auto encoded = fields.dump();
+            crypto::WipeOnExit wipe_encoded(encoded);
+            auto payload = bytes(encoded);
+            crypto::WipeOnExit wipe_payload(payload);
             sms_headers = trusted_device_headers(authentication_headers(fresh_headers, clock()),
                                                  identity_token);
             sms_headers["Content-Type"] = "application/json";
@@ -354,20 +349,15 @@ Json grandslam_login(const std::string& email,
             require(trigger.status == 200, "Could not request trusted-device verification");
         }
         auto code = two_factor();
-        code.erase(std::remove_if(code.begin(),
-                                  code.end(),
-                                  [](unsigned char c) {
-                                      return std::isspace(c);
-                                  }),
-                   code.end());
+        crypto::WipeOnExit wipe_code(code);
+        normalize_verification_code(code);
         require(code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos,
                 "2FA must contain six digits");
         auto trusted =
             trusted_device_headers(authentication_headers(fresh_headers, clock()), identity_token);
         trusted["security-code"] = code;
+        crypto::WipeOnExit wipe_header(trusted.at("security-code"));
         auto verified = http(grandslam_url(urls, "validateCode"), {}, trusted, "GET");
-        crypto::wipe(code.data(), code.size());
-        trusted.erase("security-code");
 
         require(verified.status == 200,
                 "2FA request failed (HTTP " + std::to_string(verified.status) + ")");

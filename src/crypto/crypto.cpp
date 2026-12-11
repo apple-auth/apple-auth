@@ -1,4 +1,5 @@
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 #include "crypto/backend.hpp"
 #include <climits>
 #include <memory>
@@ -108,24 +109,8 @@ std::array<std::uint8_t, Size> hash(ByteView input, mbedtls_md_type_t algorithm)
 }
 
 AesBlock aes_block(AesBlock input, const Aes128Schedule& schedule, bool encrypt) {
-    crypto::Context<mbedtls_cipher_context_t, mbedtls_cipher_init, mbedtls_cipher_free> context;
-    crypto::check(mbedtls_cipher_setup(context.get(),
-                                       mbedtls_cipher_info_from_type(MBEDTLS_CIPHER_AES_128_ECB)),
-                  "AES initialization failed");
-    crypto::check(
-        mbedtls_cipher_setkey(
-            context.get(), schedule[0].data(), 128, encrypt ? MBEDTLS_ENCRYPT : MBEDTLS_DECRYPT),
-        "AES key setup failed");
-    AesBlock output{};
-    std::size_t written = 0;
-    crypto::check(
-        mbedtls_cipher_crypt(
-            context.get(), nullptr, 0, input.data(), input.size(), output.data(), &written),
-        "AES block operation failed");
-    if (written != output.size()) {
-        throw Error(ErrorCode::internal, "Invalid AES output size");
-    }
-    return output;
+    Aes128Cipher cipher(schedule[0], encrypt);
+    return cipher.process(input);
 }
 } // namespace
 

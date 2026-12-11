@@ -1,5 +1,6 @@
 #include "adi/data/tables.hpp"
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 
 namespace apple_auth::detail {
 std::uint32_t read_state_file_word(std::span<const std::uint8_t, 4> bytes) {
@@ -190,14 +191,14 @@ std::vector<std::uint8_t> decode_state_file_body(std::span<const std::uint8_t> c
     if (ciphertext.empty() || ciphertext.size() % 16 != 0) {
         throw std::invalid_argument("State-file body must contain complete AES blocks");
     }
-    const auto schedule = expand_aes128_key(key);
+    Aes128Cipher cipher(key, false);
     AesBlock previous{};
     std::copy(iv.begin(), iv.end(), previous.begin());
     std::vector<std::uint8_t> output(ciphertext.size());
     for (std::size_t offset = 0; offset < ciphertext.size(); offset += 16) {
         AesBlock block{};
         std::copy_n(ciphertext.begin() + offset, block.size(), block.begin());
-        const auto decrypted = decrypt_aes128_block(block, schedule);
+        const auto decrypted = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             output[offset + index] = static_cast<std::uint8_t>(decrypted[index] ^ previous[index] ^
                                                                state_body_output_mask[index]);
@@ -213,7 +214,7 @@ std::vector<std::uint8_t> encode_state_file_body(std::span<const std::uint8_t> b
     if (body.empty() || body.size() % 16 != 0) {
         throw std::invalid_argument("State-file body must contain complete AES blocks");
     }
-    const auto schedule = expand_aes128_key(key);
+    Aes128Cipher cipher(key, true);
     AesBlock previous{};
     std::copy(iv.begin(), iv.end(), previous.begin());
     std::vector<std::uint8_t> ciphertext(body.size());
@@ -222,7 +223,7 @@ std::vector<std::uint8_t> encode_state_file_body(std::span<const std::uint8_t> b
         for (std::size_t index = 0; index < block.size(); ++index) {
             block[index] = body[offset + index] ^ state_body_output_mask[index] ^ previous[index];
         }
-        previous = encrypt_aes128_block(block, schedule);
+        previous = cipher.process(block);
         std::copy(previous.begin(), previous.end(), ciphertext.begin() + offset);
     }
     return ciphertext;
@@ -276,13 +277,13 @@ std::vector<std::uint8_t> decode_bound_state_file(std::span<const std::uint8_t> 
 
 std::array<std::uint8_t, 32> decode_state_seed(std::span<const std::uint8_t, 32> ciphertext,
                                                const StateSeedCipherParameters& parameters) {
-    const auto schedule = expand_aes128_key(parameters.key);
+    Aes128Cipher cipher(parameters.key, false);
     auto previous = parameters.iv;
     std::array<std::uint8_t, 32> seed{};
     for (std::size_t offset = 0; offset < seed.size(); offset += 16) {
         AesBlock block{};
         std::copy_n(ciphertext.begin() + offset, block.size(), block.begin());
-        const auto plaintext = decrypt_aes128_block(block, schedule);
+        const auto plaintext = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             seed[offset + index] = plaintext[index] ^ previous[index];
         }

@@ -1,4 +1,5 @@
 #pragma once
+#include "crypto/aes128.hpp"
 #include "crypto.hpp"
 #include "sap/data/keys.hpp"
 
@@ -54,7 +55,7 @@ decode_key_material_blocks(std::span<const std::uint8_t> input,
         throw std::invalid_argument("Expected a 1248-byte SAP key-material block");
     }
     auto state = initial_key_stream_state;
-    const auto schedule = ::apple_auth::detail::expand_aes128_key(parameters.key);
+    ::apple_auth::detail::Aes128Cipher cipher(parameters.key, false);
     auto previous = parameters.iv;
     std::vector<std::uint8_t> output(input.size());
     for (std::size_t offset = 0; offset < input.size(); offset += 16) {
@@ -64,7 +65,7 @@ decode_key_material_blocks(std::span<const std::uint8_t> input,
             state = decode_key_stream_byte(state, decoded).state;
             ciphertext[byte] = decoded ^ parameters.input_mask[byte];
         }
-        const auto plaintext = ::apple_auth::detail::decrypt_aes128_block(ciphertext, schedule);
+        const auto plaintext = cipher.process(ciphertext);
         for (std::size_t byte = 0; byte < 16; ++byte) {
             output[offset + byte] = plaintext[byte] ^ previous[byte] ^ parameters.output_mask[byte];
         }

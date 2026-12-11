@@ -1,4 +1,5 @@
 #include "client/client_internal.hpp"
+#include "client/sensitive.hpp"
 #include "crypto/protocol.hpp"
 #include <algorithm>
 #include <cctype>
@@ -105,6 +106,7 @@ Transport configured_transport(const ClientOptions& options) {
     return [transport = std::move(transport),
             overrides = options.headers](const HttpRequest& request) {
         auto configured = request;
+        WipeRequest wipe_request{configured};
         merge_headers(configured.headers, overrides);
         return transport(configured);
     };

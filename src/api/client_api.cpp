@@ -5,6 +5,7 @@
 #include "client/state_storage.hpp"
 #include "crypto/backend.hpp"
 #include <apple_auth/client_c_api.h>
+#include <apple_auth/store_core.hpp>
 #ifdef APPLE_AUTH_WITH_DOWNLOADS
 #include <apple_auth/appstore.hpp>
 #include <apple_auth/testflight.hpp>
@@ -30,6 +31,10 @@ struct aauth_store_session {
 
 struct aauth_store_client {
     StoreClient value;
+};
+struct aauth_store_transport {
+    std::unique_ptr<TestFlightTransport> testflight;
+    std::unique_ptr<AppStoreMacTransport> mac;
 };
 #ifdef APPLE_AUTH_WITH_DOWNLOADS
 struct aauth_testflight_client {
@@ -657,7 +662,8 @@ aauth_status aauth_client_features(aauth_client_buffer *output) {
 #else
         constexpr bool downloads = false;
 #endif
-        write_json({{"store_protocols", true}, {"downloads", downloads}, {"session_encryption", true}}, output);
+        write_json({{"store_protocols", true}, {"store_core", true},
+                    {"downloads", downloads}, {"session_encryption", true}}, output);
     });
 }
 
@@ -1121,25 +1127,44 @@ aauth_status aauth_appstore_mac_client_download(aauth_appstore_mac_client *clien
     });
 }
 
+aauth_status aauth_store_transport_create(aauth_store_transport_kind kind,
+    const uint8_t* hardware, size_t hardware_size, const uint8_t* dp_info,
+    size_t dp_info_size, aauth_store_transport** output) {
+    return guard([&] {
+        require(output && hardware && dp_info && dp_info_size == 88 &&
+                ((kind == AAUTH_STORE_TRANSPORT_TESTFLIGHT && hardware_size == 20) ||
+                 (kind == AAUTH_STORE_TRANSPORT_APPSTORE_MAC && hardware_size == 6)));
+        auto value = std::make_unique<aauth_store_transport>();
+        if (kind == AAUTH_STORE_TRANSPORT_TESTFLIGHT) {
+            value->testflight = std::make_unique<TestFlightTransport>(
+                ByteView(hardware, hardware_size), ByteView(dp_info, dp_info_size));
+        } else {
+            value->mac = std::make_unique<AppStoreMacTransport>(
+                ByteView(hardware, hardware_size), ByteView(dp_info, dp_info_size));
+        }
+        *output = value.release();
+    });
+}
+
+aauth_status aauth_store_transport_decrypt_chunk(aauth_store_transport* transport,
+                                                uint8_t* data, size_t size) {
+    return guard([&] {
+        require(transport && data && size > 0 && size <= 32768);
+        if (transport->testflight) transport->testflight->decrypt_chunk({data, size});
+        else transport->mac->decrypt_chunk({data, size});
+    });
+}
+
+void aauth_store_transport_free(aauth_store_transport* transport) { delete transport; }
+
 aauth_status aauth_generate_kbsync(uint64_t dsid, const uint8_t *hardware, size_t hardware_size,
                                    const uint8_t *entropy, size_t entropy_size,
                                    aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(hardware && (hardware_size == 6 || hardware_size == 20) &&
                 (!entropy_size || entropy) && output);
         copy_buffer(generate_kbsync(dsid, {hardware, hardware_size}, {entropy, entropy_size}),
                     output);
-#else
-        (void)dsid;
-        (void)hardware;
-        (void)hardware_size;
-        (void)entropy;
-        (void)entropy_size;
-        (void)output;
-        throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
-#endif
     });
 }
 

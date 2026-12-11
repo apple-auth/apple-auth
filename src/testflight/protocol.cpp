@@ -6,6 +6,7 @@
 #include <chrono>
 #include <ctime>
 #include <iomanip>
+#include <locale>
 #include <sstream>
 
 namespace apple_auth::tfdetail {
@@ -85,6 +86,7 @@ bool expired(const std::string& value) {
     }
     std::tm date{};
     std::istringstream input(value.substr(0, 19));
+    input.imbue(std::locale::classic());
     input >> std::get_time(&date, "%Y-%m-%dT%H:%M:%S");
     if (input.fail()) {
         return false;

@@ -1,5 +1,6 @@
 #include "client/data/store.hpp"
 #include "client/client_internal.hpp"
+#include "client/sensitive.hpp"
 #include "client/native_store_login.hpp"
 #include "client/state_storage.hpp"
 
@@ -7,6 +8,7 @@
 #include <cctype>
 #include <ctime>
 #include <iomanip>
+#include <locale>
 #include <sstream>
 
 namespace apple_auth {
@@ -242,6 +244,7 @@ std::string utc_time(std::int64_t seconds) {
     require(gmtime_r(&time, &calendar) != nullptr, "Invalid Store clock");
 #endif
     std::ostringstream output;
+    output.imbue(std::locale::classic());
     output << std::put_time(&calendar, "%Y-%m-%dT%H:%M:%SZ");
     return output.str();
 }
@@ -709,15 +712,16 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
     require(!dsid.empty() && dsid.find_first_not_of("0123456789") == std::string::npos,
             "Invalid Store DSID");
     const auto expiry =
-        authenticated.at("t").at("com.apple.gs.idms.pet").at("expiry").get<std::int64_t>();
+        authenticated.at("t").at("com.apple.gs.idms.pet").value("expiry", std::int64_t(0));
     const auto valid_pet = [&] {
-        require(expiry / 1000 > impl_->options.clock() + 5, "Mac PET has expired");
+        require(expiry >= 0 && (!expiry || expiry / 1000 > impl_->options.clock() + 5),
+                "Mac PET has expired");
     };
     valid_pet();
     impl_->provision();
     impl_->prepare_sap();
     auto url = impl_->bag.at("authenticateAccount").get<std::string>();
-    const Json payload{{"createSession", true},
+    Json payload{{"createSession", true},
                        {"credentialSource", 5},
                        {"guid", impl_->identity.at("guid")},
                        {"isSilentAuthentication", false},
@@ -726,7 +730,9 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
                        {"passwordSettings", {{"free", "always"}, {"paid", "always"}}},
                        {"appleId", email},
                        {"deviceOffersCheck", "true"}};
-    const auto body = encode_plist(payload);
+    crypto::WipeOnExit wipe_pet(payload.at("password").get_ref<std::string&>());
+    auto body = encode_plist(payload);
+    crypto::WipeOnExit wipe_body(body);
     Json cookies = Json::array();
     for (unsigned redirects = 0; redirects <= 3; ++redirects) {
         valid_pet();
@@ -753,7 +759,9 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
         if (!cookie.empty()) {
             headers["Cookie"] = cookie;
         }
-        const auto response = impl_->options.transport({url, "POST", std::move(headers), body});
+        HttpRequest request{url, "POST", std::move(headers), body};
+        WipeRequest wipe_request{request};
+        const auto response = impl_->options.transport(request);
         cookies_update(cookies, url, response, impl_->options.clock());
         if (response.status == 302 || response.status == 307) {
             auto next = header(response, "location");
@@ -806,6 +814,7 @@ StoreSession StoreClient::login(const std::string& email,
     auto url = impl_->bag.at("authenticateAccount").get<std::string>();
     Json cookies = Json::array();
     std::string code;
+    crypto::WipeOnExit wipe_code(code);
     bool retried = false;
     unsigned redirects = 0;
     for (;;) {
@@ -823,15 +832,16 @@ StoreSession StoreClient::login(const std::string& email,
             payload["isSilentAuthentication"] = false;
             payload["passwordSettings"] = {{"free", "always"}, {"paid", "always"}};
         }
+        crypto::WipeOnExit wipe_password(payload.at("password").get_ref<std::string&>());
         auto request_headers = impl_->headers();
         const auto cookie = cookie_header(cookies, url, impl_->options.clock());
         if (!cookie.empty()) {
             request_headers["Cookie"] = cookie;
         }
-        const auto body = encode_plist(payload);
-        request_headers["X-Apple-ActionSignature"] = base64(impl_->sap->sign(body));
-        const auto response =
-            impl_->options.transport({url, "POST", std::move(request_headers), body});
+        HttpRequest request{url, "POST", std::move(request_headers), encode_plist(payload)};
+        WipeRequest wipe_request{request};
+        request.headers["X-Apple-ActionSignature"] = base64(impl_->sap->sign(request.body));
+        const auto response = impl_->options.transport(request);
         cookies_update(cookies, url, response, impl_->options.clock());
         if (response.status == 302 || response.status == 307) {
             auto next = header(response, "location");
@@ -891,13 +901,16 @@ StoreSession StoreClient::login(const std::string& email,
                 throw apple_auth::Error(ErrorCode::authentication,
                                         "Store login requires a fresh two-factor code");
             }
-            code = two_factor();
-            require(code.size() == 6 && std::all_of(code.begin(),
-                                                    code.end(),
+            auto received = two_factor();
+            crypto::WipeOnExit wipe_received(received);
+            normalize_verification_code(received);
+            require(received.size() == 6 && std::all_of(received.begin(),
+                                                    received.end(),
                                                     [](unsigned char c) {
                                                         return c >= '0' && c <= '9';
                                                     }),
                     "Store two-factor code must contain six digits");
+            code = received;
             continue;
         }
         if (impl_->protocol == StoreProtocol::android_music && failure == "-5000" && !retried &&

@@ -258,6 +258,8 @@ class Library:
             "aauth_appstore_mac_client_create": [handle, text, text, options, headers, text, result],
             "aauth_appstore_mac_client_download": [handle, c.c_uint64, text, c.c_int, buffer],
             "aauth_generate_kbsync": [c.c_uint64, data, size, data, size, buffer],
+            "aauth_store_transport_create": [c.c_int, data, size, data, size, result],
+            "aauth_store_transport_decrypt_chunk": [handle, data, size],
             "aauth_unwrap_testflight_transport": [text, text, data, size, data, size, buffer],
             "aauth_normalize_testflight_ipa": [text, text, text, buffer],
             "aauth_unwrap_appstore_mac_package": [text, text, data, size, data, size, buffer],
@@ -271,6 +273,7 @@ class Library:
             bind(f"aauth_{kind}_client_free", [handle], None, optional=True)
         for kind in ("testflight", "appstore_ios", "appstore_mac"):
             bind(f"aauth_{kind}_client_set_download_transport", [handle, _Download, handle], optional=True)
+        bind("aauth_store_transport_free", [handle], None, optional=True)
 
     def _function(self, name):
         function = getattr(self._native, name, None)

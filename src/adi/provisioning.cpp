@@ -1,5 +1,6 @@
 #include "adi/data/tables.hpp"
 #include "adi/internal.hpp"
+#include "crypto/aes128.hpp"
 
 namespace apple_auth::detail {
 LinearByteMap invert_provisioning_byte_map(const LinearByteMap& map) {
@@ -93,13 +94,13 @@ AesBlock decode_provisioning_response_key(std::span<const std::uint8_t, 240> mat
 std::array<std::uint8_t, 240>
 decode_provisioning_spim_material(std::span<const std::uint8_t, 240> ciphertext,
                                   const ProvisioningSpimParameters& parameters) {
-    const auto schedule = expand_aes128_key(parameters.key);
+    Aes128Cipher cipher(parameters.key, false);
     auto previous = parameters.iv;
     std::array<std::uint8_t, 240> output{};
     for (std::size_t offset = 0; offset < output.size(); offset += 16) {
         AesBlock block{};
         std::copy_n(ciphertext.begin() + offset, block.size(), block.begin());
-        const auto decrypted = decrypt_aes128_block(block, schedule);
+        const auto decrypted = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             output[offset + index] = decrypted[index] ^ previous[index];
         }
@@ -124,14 +125,14 @@ std::array<std::uint8_t, 256>
 decrypt_provisioning_end_payload(std::span<const std::uint8_t, 256> ciphertext,
                                  std::span<const std::uint8_t, 16> key,
                                  std::span<const std::uint8_t, 16> iv) {
-    const auto schedule = expand_aes128_key(key);
+    Aes128Cipher cipher(key, false);
     AesBlock previous{};
     std::copy(iv.begin(), iv.end(), previous.begin());
     std::array<std::uint8_t, 256> plaintext{};
     for (std::size_t offset = 0; offset < plaintext.size(); offset += previous.size()) {
         AesBlock block{};
         std::copy_n(ciphertext.begin() + offset, block.size(), block.begin());
-        const auto decoded = decrypt_aes128_block(block, schedule);
+        const auto decoded = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             plaintext[offset + index] = decoded[index] ^ previous[index];
         }
@@ -211,14 +212,14 @@ decrypt_authenticated_provisioning_end_packet(std::span<const std::uint8_t, 240>
     }
     const auto key =
         derive_provisioning_end_payload_key(spim_ciphertext, trust_key, parameters.payload);
-    const auto schedule = expand_aes128_key(key);
+    Aes128Cipher cipher(key, false);
     AesBlock previous{};
     std::copy_n(packet.begin() + 4, previous.size(), previous.begin());
     std::vector<std::uint8_t> plaintext(packet.size() - 55);
     for (std::size_t offset = 0; offset < plaintext.size(); offset += 16) {
         AesBlock block{};
         std::copy_n(packet.begin() + 24 + offset, block.size(), block.begin());
-        const auto decoded = decrypt_aes128_block(block, schedule);
+        const auto decoded = cipher.process(block);
         for (std::size_t index = 0; index < block.size(); ++index) {
             plaintext[offset + index] = decoded[index] ^ previous[index];
         }
@@ -260,7 +261,7 @@ make_provisioning_body(std::span<const std::uint8_t, 32> encrypted_material,
 std::array<std::uint8_t, 32>
 encrypt_provisioning_input(std::span<const std::uint8_t, 32> input,
                            const ProvisioningCipherParameters& parameters) {
-    const auto schedule = expand_aes128_key(parameters.key);
+    Aes128Cipher cipher(parameters.key, true);
     auto previous = parameters.iv;
     std::array<std::uint8_t, 32> output{};
     for (std::size_t offset = 0; offset < input.size(); offset += 16) {
@@ -268,7 +269,7 @@ encrypt_provisioning_input(std::span<const std::uint8_t, 32> input,
         for (std::size_t index = 0; index < block.size(); ++index) {
             block[index] = input[offset + index] ^ parameters.input_mask[index] ^ previous[index];
         }
-        previous = encrypt_aes128_block(block, schedule);
+        previous = cipher.process(block);
         std::copy(previous.begin(), previous.end(), output.begin() + offset);
     }
     return output;
@@ -428,7 +429,7 @@ std::array<std::uint8_t, 160>
 encrypt_provisioning_response_body(std::span<const std::uint8_t, 160> plaintext,
                                    std::span<const std::uint8_t, 16> key,
                                    std::span<const std::uint8_t, 16> nonce) {
-    const auto schedule = expand_aes128_key(key);
+    Aes128Cipher cipher(key, true);
     AesBlock previous{};
     std::copy(nonce.begin(), nonce.end(), previous.begin());
     std::array<std::uint8_t, 160> ciphertext{};
@@ -437,7 +438,7 @@ encrypt_provisioning_response_body(std::span<const std::uint8_t, 160> plaintext,
         for (std::size_t index = 0; index < block.size(); ++index) {
             block[index] = plaintext[offset + index] ^ previous[index];
         }
-        previous = encrypt_aes128_block(block, schedule);
+        previous = cipher.process(block);
         std::copy(previous.begin(), previous.end(), ciphertext.begin() + offset);
     }
     return ciphertext;

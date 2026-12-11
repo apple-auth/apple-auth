@@ -49,6 +49,8 @@ enum class VerificationMethod {
 struct TrustedPhoneNumber {
     std::int64_t id;
     std::string display_number;
+    int sms_delivery_status = 0;
+    bool allows_trusted_device = false;
 };
 
 struct VerificationOptions {
@@ -56,6 +58,8 @@ struct VerificationOptions {
     VerificationMethod method = VerificationMethod::automatic;
     std::int64_t phone_number_id = 0;
     std::function<std::int64_t(const std::vector<TrustedPhoneNumber>&)> select_phone;
+    // Re-enter select_phone after delivery failure; zero can select trusted-device verification.
+    bool recover_sms_delivery = false;
 };
 
 // Device identity platform, independent of the host OS.

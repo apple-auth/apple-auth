@@ -3,6 +3,7 @@
 #include "client/sensitive.hpp"
 #include "client/native_store_login.hpp"
 #include "client/state_storage.hpp"
+#include "client/store_response.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -764,7 +765,15 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
     require(impl_->protocol == StoreProtocol::macos_accounts && !email.empty() &&
                 bool(device_headers),
             "Mac Store login requires email, PET and fresh Mac device headers");
-    const auto authenticated = parse_plist(account.plist);
+    const auto stage = [](const char* label, auto&& operation) {
+        try { return operation(); }
+        catch (const apple_auth::Error& error) {
+            throw apple_auth::Error(error.code(), std::string("Mac Store stage ") + label + ": " + error.what());
+        } catch (const std::exception&) {
+            throw netdetail::Error(std::string("Mac Store stage ") + label + " failed");
+        }
+    };
+    const auto authenticated = stage("account-proof", [&] { return parse_plist(account.plist); });
     require(authenticated.at("adsid") == account.account_id &&
                 authenticated.at("t").at("com.apple.gs.idms.pet").at("token") == account.pet &&
                 !account.pet.empty(),
@@ -779,8 +788,8 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
                 "Mac PET has expired");
     };
     valid_pet();
-    impl_->provision();
-    impl_->prepare_sap();
+    stage("device-registration", [&] { impl_->provision(); });
+    stage("sap-setup", [&] { impl_->prepare_sap(); });
     auto url = impl_->bag.at("authenticateAccount").get<std::string>();
     Json payload{{"createSession", true},
                        {"credentialSource", 5},
@@ -798,7 +807,8 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
     for (unsigned redirects = 0; redirects <= 3; ++redirects) {
         valid_pet();
         auto headers = impl_->common();
-        const auto fresh = device_headers(), store = impl_->headers();
+        const auto fresh = stage("account-proof-headers", device_headers);
+        const auto store = stage("store-proof-headers", [&] { return impl_->headers(); });
         for (const auto* name : {"X-Apple-I-MD",
                                  "X-Apple-I-MD-M",
                                  "X-Apple-I-MD-RINFO",
@@ -815,7 +825,7 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
         headers["X-DSID"] = dsid;
         headers["X-Apple-Tz"] = "0";
         headers["Accept"] = "*/*";
-        headers["X-Apple-ActionSignature"] = base64(impl_->sap->sign(body));
+        headers["X-Apple-ActionSignature"] = stage("sap-sign", [&] { return base64(impl_->sap->sign(body)); });
         const auto cookie = cookie_header(cookies, url, impl_->options.clock());
         if (!cookie.empty()) {
             headers["Cookie"] = cookie;
@@ -823,7 +833,7 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
         HttpRequest request{url, "POST", std::move(headers), body};
         WipeRequest wipe_request{request};
         const auto response = impl_->options.transport(request);
-        cookies_update(cookies, url, response, impl_->options.clock());
+        stage("response-cookies", [&] { cookies_update(cookies, url, response, impl_->options.clock()); });
         if (response.status == 302 || response.status == 307) {
             auto next = header(response, "location");
             require(redirects < 3 && !next.empty(), "Invalid Mac Store redirect");
@@ -839,10 +849,10 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
                                     "Mac Store authentication HTTP " +
                                         std::to_string(response.status));
         }
-        const auto result = decode_store(response.body);
-        require(result.value("status", Json()) == 0 && result.contains("dsPersonId") &&
-                    scalar(result.at("dsPersonId")) == dsid && result.contains("passwordToken"),
-                "Mac Store authentication rejected");
+        Json result;
+        try { result = decode_store(response.body); }
+        catch (const std::exception&) { throw netdetail::Error("Mac Store response format invalid"); }
+        const auto session_account = mac_store_account(result, dsid);
         auto storefront = header(response, "x-set-apple-store-front");
         if (storefront.empty()) {
             storefront = header(response, "x-apple-store-front");
@@ -850,8 +860,8 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
         if (storefront.empty()) {
             storefront = impl_->default_storefront();
         }
-        return StoreSession::from_plist(
-            encode_plist({{"kind", "apple-auth-store"},
+        const auto serialized = stage("session-encode", [&] {
+            return encode_plist({{"kind", "apple-auth-store"},
                           {"version", 1},
                           {"protocol", protocol_name(impl_->protocol)},
                           {"guid", impl_->identity.at("guid")},
@@ -859,7 +869,9 @@ StoreSession StoreClient::login_with_pet(const std::string& email,
                           {"machine_id", store.at("X-Apple-AMD-M")},
                           {"storefront", storefront},
                           {"cookies", cookies},
-                          {"account", result}}));
+                          {"account", session_account}});
+        });
+        return stage("session-validation", [&] { return StoreSession::from_plist(serialized); });
     }
     throw netdetail::Error("Mac Store redirect limit exceeded");
 }

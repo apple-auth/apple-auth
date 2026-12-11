@@ -131,3 +131,19 @@ reference contents. The core matched four full native kbSync packets: three
 hardware20 vectors including a synthetic identity and independently chosen entropy,
 and a hardware6 Store vector. ZIP64/Apple99 and corrupt,
 unsafe-path, truncated and inconsistent-header controls were also checked.
+
+## Session and catalog compatibility
+
+Store-cookie authentication accepts `X-Apple-TestFlight-iOS` values `"0"` and
+`"1"` in a compatible Mac Store context. This does not add native iOS SAP.
+`deviceVendorId` is a UUID derived from the first 16 bytes of the supplied
+hardware20 identity and remains stable across session refreshes. The full Store
+front identifier is passed during authentication. Failed exchanges expose only
+HTTP status and a bounded numeric Apple error code, never the response body.
+
+`catalog()` fetches the v4 index and resolves `appDetails` in batches of at most
+25 apps. An index with apps returns its original fields plus
+`resolvedAppDetails`; a top-level array is retained under `data`. Empty indexes
+keep their original shape. Invited and expired outlines remain in the index.
+Bundle lookup also finds platform-specific nested bundle IDs using their parent
+app ID, without requesting the same details again.

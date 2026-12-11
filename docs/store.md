@@ -63,7 +63,14 @@ To reuse an existing PET, load it with `AccountSession::load()` and call
 PET. It verifies the saved account/token pair and any supplied expiry before
 making requests. Missing/zero expiry means unknown; Apple still decides validity.
 The Store account identifier comes from GSA **DsPrsId**; `account_id` is ADSID.
-Store anisette and GrandSlam device headers are generated separately.
+Store anisette and GrandSlam device headers are generated separately. Device
+`user_agent` / `client_info` shortcuts do not replace the Mac Store app profile;
+explicit global `headers` remain available for intentional overrides. Successful
+PET responses may omit `status` or use numeric/string zero. Account ID and a
+nonempty session token are still required; an explicit failure is rejected.
+Only those validated account fields are persisted, so unused JSON nulls cannot
+break plist serialization. SDK failures identify the Mac Store stage without
+including arbitrary foreign-exception text.
 
 The lower-level equivalent is `StoreClient(directory, StoreProtocol::macos_accounts,
 options).login_with_pet(email, account, fresh_device_headers_callback)`.

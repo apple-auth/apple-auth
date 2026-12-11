@@ -240,7 +240,13 @@ struct Client::Impl {
                            "Use an explicit Configurator StoreClient");
         auto& selected = protocol == StoreProtocol::macos_accounts ? mac_store : store;
         if (!selected) {
-            selected.reset(new StoreClient(storage.child("store"), protocol, options));
+            auto store_options = options;
+            if (protocol == StoreProtocol::macos_accounts) {
+                // GrandSlam proof headers belong to the device, not the Store app profile.
+                store_options.user_agent.clear();
+                store_options.client_info.clear();
+            }
+            selected.reset(new StoreClient(storage.child("store"), protocol, std::move(store_options)));
         }
         return *selected;
     }

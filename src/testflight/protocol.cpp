@@ -7,6 +7,7 @@
 #include <ctime>
 #include <iomanip>
 #include <locale>
+#include <functional>
 #include <sstream>
 
 namespace apple_auth::tfdetail {
@@ -22,6 +23,40 @@ std::string text(const Json& object, const char* key) {
     }
     if (value.is_number_integer()) {
         return value.dump();
+    }
+    return {};
+}
+
+std::string exchange_error_code(ByteView body) {
+    if (body.empty() || body.size() > 16 * 1024) {
+        return {};
+    }
+    const auto response = Json::parse(body.begin(), body.end(), nullptr, false);
+    if (!response.is_object()) {
+        return {};
+    }
+    const auto numeric = [](const std::string& code) {
+        const auto start = code.starts_with('-') ? 1u : 0u;
+        return code.size() > start && code.size() - start <= 7 &&
+               code.find_first_not_of("0123456789", start) == std::string::npos;
+    };
+    auto code = text(response, "errorCode");
+    if (numeric(code)) {
+        return " Apple error " + code;
+    }
+    if (response.contains("error")) {
+        code = text(response.at("error"), "code");
+        if (numeric(code)) {
+            return " Apple error " + code;
+        }
+    }
+    if (response.contains("messages") && response.at("messages").is_array()) {
+        for (const auto& message : response.at("messages")) {
+            code = text(message, "code");
+            if (text(message, "messageType") == "ERROR" && numeric(code)) {
+                return " Apple error " + code;
+            }
+        }
     }
     return {};
 }
@@ -44,8 +79,7 @@ std::string escape(const std::string& value) {
     return result;
 }
 
-std::string request_id() {
-    auto id = random_bytes(16);
+std::string uuid_string(Bytes id) {
     id[6] = (id[6] & 15) | 0x40;
     id[8] = (id[8] & 63) | 0x80;
     auto encoded = hex(id);
@@ -54,6 +88,10 @@ std::string request_id() {
     });
     return encoded.substr(0, 8) + "-" + encoded.substr(8, 4) + "-" + encoded.substr(12, 4) + "-" +
            encoded.substr(16, 4) + "-" + encoded.substr(20);
+}
+
+std::string request_id() {
+    return uuid_string(random_bytes(16));
 }
 
 void visit(const Json& value,
@@ -144,35 +182,42 @@ Json create_session(const Json& context,
                             "X-Apple-Rosetta-Available"}) {
         headers[key] = text(context.at("headers"), key);
     }
+    const auto& ios_compatible = headers.at("X-Apple-TestFlight-iOS");
     require(!headers["User-Agent"].empty() && !headers["X-Apple-AMD-M"].empty() &&
-                !headers["X-Apple-Store-Front"].empty() && headers["X-Apple-TestFlight-iOS"] == "0",
+                !headers["X-Apple-Store-Front"].empty() &&
+                (ios_compatible == "0" || ios_compatible == "1"),
             "Incomplete macOS TestFlight context");
     headers["Accept"] = "application/json";
     headers["Content-Type"] = "application/json";
     headers["Accept-Language"] = "en-US";
     merge_headers(headers, options.headers);
-    const auto vendor = request_id();
+    const auto vendor = uuid_string(Bytes(hardware.begin(), hardware.begin() + 16));
     const auto storefront = headers["X-Apple-Store-Front"];
-    const Json body{{"deviceModel", headers["X-Apple-Device-Model"]},
+    const Json body{{"deviceModel", options.device_model.empty() ? headers["X-Apple-Device-Model"] : options.device_model},
                     {"deviceName",
                      options.device_name.empty() ? context.value("deviceName", "TestFlight")
                                                  : options.device_name},
                     {"dsId", number},
                     {"deviceVendorId", vendor},
-                    {"storeFrontIdentifier", storefront.substr(0, storefront.find(','))},
+                    {"storeFrontIdentifier", storefront},
                     {"storeCookies", context.at("storeCookies")}};
     const auto response = transport({"https://testflight.apple.com/v1/session/authenticate",
                                      "POST",
                                      headers,
                                      bytes(body.dump())});
-    require(response.status >= 200 && response.status < 300,
-            "TestFlight session creation rejected (HTTP " + std::to_string(response.status) + ")");
-    auto payload = Json::parse(response.body.begin(), response.body.end());
-    if (payload.is_object() && payload.contains("data")) {
-        payload = payload.at("data");
+    if (response.status < 200 || response.status >= 300) {
+        throw netdetail::Error(
+            "TestFlight session creation rejected (HTTP " + std::to_string(response.status) + ")" +
+            exchange_error_code(response.body));
     }
-    const auto account = text(payload, "accountId"), session = text(payload, "sessionId");
-    require(!account.empty() && !session.empty(), "TestFlight did not return a session");
+    const auto payload = Json::parse(response.body.begin(), response.body.end(), nullptr, false);
+    const auto http_status = " (HTTP " + std::to_string(response.status) + ")";
+    require(payload.is_object(), "TestFlight session response format invalid" + http_status);
+    const auto& fields = payload.contains("data") ? payload.at("data") : payload;
+    const auto account = text(fields, "accountId"), session = text(fields, "sessionId");
+    require(!account.empty() && !session.empty(),
+            "TestFlight session response missing credentials" + http_status +
+                exchange_error_code(response.body));
     return Json{
         {"accountId", account},
         {"sessionId", session},
@@ -280,57 +325,59 @@ Json Engine::request(unsigned version, const std::string& resource, const Json* 
 }
 
 Json Engine::catalog() {
-    return request(4, "apps?allDetailsCount=10000");
+    auto index = request(4, "apps?allDetailsCount=10000");
+    std::map<std::string, Json> outlines;
+    visit(index, [&](const Json& item) {
+        const auto id = text(item, "appId");
+        if (!id.empty()) outlines.try_emplace(id, item.at("appId"));
+    });
+    if (outlines.empty()) return index;
+
+    // v4 /apps is an index; bundle IDs and platform builds are supplied by
+    // appDetails. Keep both responses, including expired/invited outlines.
+    Json details = Json::array(), batch = Json::array();
+    const auto flush = [&] {
+        if (batch.empty()) return;
+        const Json body{{"apps", batch}};
+        const auto response = request(4, "appDetails", &body);
+        require(response.is_array(),
+                "TestFlight app details response format invalid");
+        for (const auto& item : response) details.push_back(item);
+        batch.clear();
+    };
+    for (const auto& [id, value] : outlines) {
+        batch.push_back(Json{{"appId", value}});
+        if (batch.size() == 25) flush();
+    }
+    flush();
+    require(!details.empty(), "TestFlight index contains apps but app details are empty");
+    if (!index.is_object()) index = Json{{"data", index}};
+    index["resolvedAppDetails"] = std::move(details);
+    return index;
 }
 
 std::string Engine::find_app(const std::string& bundle) {
     auto data = catalog();
     std::string result;
-    const auto match = [&](const Json& app) {
-        auto name = text(app, "bundleId");
-        if (name.empty()) {
-            name = text(app, "bundleIdentifier");
+    std::function<void(const Json&, std::string, unsigned)> match;
+    match = [&](const Json& item, std::string inherited, unsigned depth) {
+        require(depth < 64, "TestFlight response is too deeply nested");
+        if (item.is_object()) {
+            for (const auto* key : {"appAdamId", "adamId", "appId"}) {
+                const auto id = text(item, key);
+                if (!id.empty()) { inherited = id; break; }
+            }
+            auto name = text(item, "bundleId");
+            if (name.empty()) name = text(item, "bundleIdentifier");
+            if (name == bundle && !inherited.empty()) result = inherited;
         }
-        if (name != bundle) {
-            return;
-        }
-        for (const auto* key : {"appAdamId", "adamId", "appId"}) {
-            auto candidate = text(app, key);
-            if (!candidate.empty()) {
-                result = candidate;
-                break;
+        if (item.is_structured()) {
+            for (const auto& child : item) {
+                if (child.is_structured()) match(child, inherited, depth + 1);
             }
         }
     };
-    visit(data, match);
-    if (!result.empty()) {
-        return result;
-    }
-    std::map<std::string, Json> outlines;
-    visit(data, [&](const Json& item) {
-        if (item.contains("appId")) {
-            outlines.try_emplace(text(item, "appId"), item.at("appId"));
-        }
-    });
-    Json apps = Json::array();
-    for (const auto& [key, value] : outlines) {
-        if (key.empty()) {
-            continue;
-        }
-        apps.push_back(Json{{"appId", value}});
-        if (apps.size() == 25) {
-            const Json body{{"apps", apps}};
-            visit(request(4, "appDetails", &body), match);
-            if (!result.empty()) {
-                return result;
-            }
-            apps.clear();
-        }
-    }
-    if (!apps.empty()) {
-        const Json body{{"apps", apps}};
-        visit(request(4, "appDetails", &body), match);
-    }
+    match(data, {}, 0);
     require(!result.empty(), "Application is absent from the iOS TestFlight catalog");
     return result;
 }

@@ -1,4 +1,5 @@
 #include "client/client_internal.hpp"
+#include "client/sms_challenge.hpp"
 #include "client/sensitive.hpp"
 #include "crypto/backend.hpp"
 #include <algorithm>
@@ -182,21 +183,21 @@ Json grandslam_login(const std::string& email,
         lookup_grandslam_urls(authentication_headers(fresh_headers, clock()), transport);
     const auto service_url = grandslam_url(urls, "gsService");
     for (unsigned attempt = 0; attempt < 2; ++attempt) {
-        Headers headers;
-        auto post = [&](Json fields) {
-            headers = authentication_headers(fresh_headers, clock());
-            fields["cpd"] = client_data(headers);
+        // Both SRP messages belong to one challenge and share its anisette proof.
+        const auto headers = authentication_headers(fresh_headers, clock());
+        const auto cpd = client_data(headers);
+        auto post = [&](Json fields, const std::string& stage) {
+            fields["cpd"] = cpd;
             auto body = encode_plist(Json{{"Header", {{"Version", "1.0.1"}}}, {"Request", fields}});
             crypto::WipeOnExit wipe_body(body);
             auto response = http(service_url, body, headers);
             require(response.status == 200, "GrandSlam HTTP " + std::to_string(response.status));
-            const auto operation = fields.value("o", std::string("request"));
 
             Json top;
             try {
                 top = parse_plist(response.body);
             } catch (const Error& error) {
-                throw Error("GrandSlam " + operation + " response: " + error.what());
+                throw Error("GrandSlam " + stage + " response: " + error.what());
             }
             require(top.contains("Response") && top["Response"].is_object(),
                     "Malformed GrandSlam response");
@@ -204,7 +205,7 @@ Json grandslam_login(const std::string& email,
             try {
                 status(result);
             } catch (const Error& error) {
-                throw Error("GrandSlam " + fields.value("o", std::string("request")) + ": " +
+                throw Error("GrandSlam " + stage + ": " +
                             error.what());
             }
             return result;
@@ -213,21 +214,23 @@ Json grandslam_login(const std::string& email,
         auto initial = post({{"A2k", Json::binary(srp.public_key())},
                              {"o", "init"},
                              {"ps", {"s2k", "s2k_fo"}},
-                             {"u", email}});
+                             {"u", email}}, "init");
         require(initial.contains("i") && initial["i"].is_number_integer(),
                 "Missing SRP iteration count");
         auto iterations = initial["i"].get<std::int64_t>();
         require(iterations > 0 && iterations <= 1000000, "Invalid SRP iteration count");
+        const auto scheme = text(initial, "sp");
+        require(scheme == "s2k" || scheme == "s2k_fo", "Unsupported GrandSlam password proof scheme");
         auto proof = srp.complete(email,
                                   password,
                                   binary(initial, "s"),
                                   binary(initial, "B"),
                                   int(iterations),
-                                  text(initial, "sp"));
+                                  scheme);
         auto complete = post({{"M1", Json::binary(proof.m1)},
                               {"c", text(initial, "c")},
                               {"o", "complete"},
-                              {"u", email}});
+                              {"u", email}}, "complete (" + scheme + ")");
         proof.verify(binary(complete, "M2"));
         auto key = hmac_sha256(proof.key, bytes("extra data key:")),
              iv = hmac_sha256(proof.key, bytes("extra data iv:"));
@@ -261,89 +264,70 @@ Json grandslam_login(const std::string& email,
                 "Apple requires SMS verification; choose SMS or automatic verification");
         if (use_sms) {
             const auto secondary_url = grandslam_url(urls, "secondaryAuth");
-            auto sms_headers = trusted_device_headers(
-                authentication_headers(fresh_headers, clock()), identity_token);
-            sms_headers["Content-Type"] = "application/json";
-            sms_headers["Accept"] = "application/json";
+            const auto make_sms_headers = [&] {
+                auto result = trusted_device_headers(authentication_headers(fresh_headers, clock()), identity_token);
+                result["Content-Type"] = "application/json";
+                result["Accept"] = "application/json";
+                return result;
+            };
+            const bool recover = verification && verification->recover_sms_delivery;
             std::int64_t phone_id = verification ? verification->phone_number_id : 0;
-            bool already_sent = false;
-            if (phone_id <= 0) {
-                const auto configuration = http(secondary_url, {}, sms_headers, "GET");
-                require(configuration.status == 200 || configuration.status == 201,
-                        "Cannot read SMS verification configuration (HTTP " +
-                            std::to_string(configuration.status) + ")");
-                const auto data = Json::parse(configuration.body);
-                const auto& container = data.contains("phoneNumberVerification")
-                                            ? data.at("phoneNumberVerification")
-                                            : data;
-                const auto& phones = container.at("trustedPhoneNumbers");
-                require(phones.is_array() && !phones.empty() && phones.size() <= 32,
-                        "No trusted SMS phone numbers are available");
-                std::vector<TrustedPhoneNumber> choices;
-                for (const auto& phone : phones) {
-                    const auto id = phone.at("id").get<std::int64_t>();
-                    require(id > 0, "Invalid trusted phone identifier");
-                    choices.push_back({id, phone.value("numberWithDialCode", std::string())});
+            SmsChallenge challenge;
+            if (phone_id <= 0 || recover) {
+                const auto configuration = http(secondary_url, {}, make_sms_headers(), "GET");
+                challenge = parse_sms_challenge(configuration.status, configuration.body);
+                if (phone_id <= 0) {
+                    if (verification && verification->select_phone) {
+                        phone_id = verification->select_phone(challenge.phones);
+                    } else {
+                        require(challenge.phones.size() == 1,
+                                "Multiple SMS numbers are available; provide a phone-selection callback");
+                        phone_id = challenge.phones.front().id;
+                    }
                 }
-                if (verification && verification->select_phone) {
-                    phone_id = verification->select_phone(choices);
-                } else {
-                    require(
-                        choices.size() == 1,
-                        "Multiple SMS numbers are available; provide a phone-selection callback");
-                    phone_id = choices.front().id;
-                }
-                require(std::any_of(choices.begin(),
-                                    choices.end(),
-                                    [&](const auto& phone) {
-                                        return phone.id == phone_id;
-                                    }),
+                require(contains_phone(challenge.phones, phone_id),
                         "SMS phone selection was canceled or is invalid");
-                already_sent = configuration.status == 201 && phone_id == choices.front().id;
             }
-            if (!already_sent) {
-                const auto payload =
-                    bytes(Json{{"phoneNumber", {{"id", phone_id}}}, {"mode", "sms"}}.dump());
-                const auto delivery =
-                    http(secondary_url + "/verify/phone", payload, sms_headers, "PUT");
-                require(delivery.status == 200 || delivery.status == 201,
-                        "Cannot request SMS verification (HTTP " + std::to_string(delivery.status) +
-                            ")");
-            }
-            auto code = two_factor();
-            crypto::WipeOnExit wipe_code(code);
-            normalize_verification_code(code);
-
-            require(code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos,
-                    "2FA must contain six digits");
-            Json fields{{"phoneNumber", {{"id", phone_id}}}, {"mode", "sms"},
-                        {"securityCode", {{"code", code}}}};
-            crypto::WipeOnExit wipe_field(fields.at("securityCode").at("code").get_ref<std::string&>());
-            auto encoded = fields.dump();
-            crypto::WipeOnExit wipe_encoded(encoded);
-            auto payload = bytes(encoded);
-            crypto::WipeOnExit wipe_payload(payload);
-            sms_headers = trusted_device_headers(authentication_headers(fresh_headers, clock()),
-                                                 identity_token);
-            sms_headers["Content-Type"] = "application/json";
-            sms_headers["Accept"] = "application/json";
-            const auto verified =
-                http(secondary_url + "/verify/phone/securitycode", payload, sms_headers);
-            const auto confirmed = std::any_of(
-                verified.headers.begin(), verified.headers.end(), [](const auto& field) {
-                    auto name = field.first;
-                    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
-                        return char(std::tolower(c));
-                    });
-                    return name == "x-apple-pe-token" && !field.second.empty();
+            phone_id = deliver_sms(challenge.phones, phone_id, challenge.already_sent_to,
+                account_state != AccountState::requires_sms,
+                recover ? verification->select_phone : decltype(VerificationOptions::select_phone){},
+                [&](std::int64_t destination) {
+                    const auto payload = bytes(Json{{"phoneNumber", {{"id", destination}}}, {"mode", "sms"}}.dump());
+                    return http(secondary_url + "/verify/phone", payload, make_sms_headers(), "PUT").status;
                 });
-            require(verified.status == 200 && confirmed,
-                    "Apple did not confirm the SMS code (HTTP " +
-                        std::to_string(verified.status) + ")");
-            continue;
+            if (phone_id != 0) {
+                auto code = two_factor();
+                crypto::WipeOnExit wipe_code(code);
+                normalize_verification_code(code);
+
+                require(code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos,
+                        "2FA must contain six digits");
+                Json fields{{"phoneNumber", {{"id", phone_id}}}, {"mode", "sms"},
+                            {"securityCode", {{"code", code}}}};
+                crypto::WipeOnExit wipe_field(fields.at("securityCode").at("code").get_ref<std::string&>());
+                auto encoded = fields.dump();
+                crypto::WipeOnExit wipe_encoded(encoded);
+                auto payload = bytes(encoded);
+                crypto::WipeOnExit wipe_payload(payload);
+                const auto verified =
+                    http(secondary_url + "/verify/phone/securitycode", payload, make_sms_headers());
+                const auto confirmed = std::any_of(
+                    verified.headers.begin(), verified.headers.end(), [](const auto& field) {
+                        auto name = field.first;
+                        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+                            return char(std::tolower(c));
+                        });
+                        return name == "x-apple-pe-token" && !field.second.empty();
+                    });
+                require(verified.status == 200 && confirmed,
+                        "Apple did not confirm the SMS code (HTTP " +
+                            std::to_string(verified.status) + ")");
+                continue;
+            }
         }
         if (!trusted_device_code_already_sent(complete, session)) {
-            const auto trusted = trusted_device_headers(headers, identity_token);
+            const auto trusted = trusted_device_headers(
+                authentication_headers(fresh_headers, clock()), identity_token);
             const auto trigger =
                 http(grandslam_url(urls, "trustedDeviceSecondaryAuth"), {}, trusted, "GET");
             require(trigger.status == 200, "Could not request trusted-device verification");

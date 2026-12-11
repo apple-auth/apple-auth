@@ -409,9 +409,16 @@ aauth_status aauth_client_login(aauth_client* client,
                                    const char* password,
                                    const aauth_verification_options* supplied,
                                    aauth_account_session** output) {
+    return aauth_client_login_ex(client, email, password, supplied, 0, output);
+}
+
+aauth_status aauth_client_login_ex(aauth_client* client, const char* email, const char* password,
+    const aauth_verification_options* supplied, uint32_t flags, aauth_account_session** output) {
     return guard([&] {
         require(client && email && password && output);
+        require((flags & ~AAUTH_LOGIN_RECOVER_SMS_DELIVERY) == 0);
         VerificationOptions verification;
+        verification.recover_sms_delivery = (flags & AAUTH_LOGIN_RECOVER_SMS_DELIVERY) != 0;
         if (supplied) {
             const auto options = *supplied;
             require(options.method >= AAUTH_VERIFY_AUTOMATIC &&
@@ -423,8 +430,12 @@ aauth_status aauth_client_login(aauth_client* client,
                 verification.select_phone = [options](const auto& phones) {
                     netdetail::Json choices = netdetail::Json::array();
                     for (const auto& phone : phones) {
-                        choices.push_back(
-                            {{"id", phone.id}, {"display_number", phone.display_number}});
+                        netdetail::Json choice{{"id", phone.id}, {"display_number", phone.display_number}};
+                        if (phone.sms_delivery_status) {
+                            choice["sms_delivery_status"] = phone.sms_delivery_status;
+                            choice["allows_trusted_device"] = phone.allows_trusted_device;
+                        }
+                        choices.push_back(std::move(choice));
                     }
                     const auto json = choices.dump();
                     std::int64_t selected = 0;
@@ -663,6 +674,7 @@ aauth_status aauth_client_features(aauth_client_buffer *output) {
         constexpr bool downloads = false;
 #endif
         write_json({{"store_protocols", true}, {"store_core", true}, {"store_memory", true},
+                    {"sms_delivery_recovery", true},
                     {"downloads", downloads}, {"session_encryption", true}}, output);
     });
 }

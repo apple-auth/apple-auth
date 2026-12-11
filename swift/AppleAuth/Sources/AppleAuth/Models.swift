@@ -7,20 +7,29 @@ public enum VerificationMethod: Int32, Sendable { case automatic, trustedDevice,
 public struct TrustedPhoneNumber: Codable, Sendable, Equatable {
     public let id: Int64
     public let displayNumber: String
-    enum CodingKeys: String, CodingKey { case id; case displayNumber = "display_number" }
+    public let smsDeliveryStatus: Int?
+    public let allowsTrustedDevice: Bool?
+    enum CodingKeys: String, CodingKey {
+        case id
+        case displayNumber = "display_number"
+        case smsDeliveryStatus = "sms_delivery_status", allowsTrustedDevice = "allows_trusted_device"
+    }
 }
 
 public struct Verification: Sendable {
     public var method: VerificationMethod
     public var phoneNumberID: Int64
     public var selectPhone: (@Sendable ([TrustedPhoneNumber]) async throws -> Int64)?
+    public var recoverSMSDelivery: Bool
     public var code: @Sendable () async throws -> String
 
     public init(method: VerificationMethod = .automatic, phoneNumberID: Int64 = 0,
+                recoverSMSDelivery: Bool = false,
                 selectPhone: (@Sendable ([TrustedPhoneNumber]) async throws -> Int64)? = nil,
                 code: @escaping @Sendable () async throws -> String) {
         self.method = method
         self.phoneNumberID = phoneNumberID
+        self.recoverSMSDelivery = recoverSMSDelivery
         self.selectPhone = selectPhone
         self.code = code
     }

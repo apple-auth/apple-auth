@@ -226,6 +226,7 @@ class Library:
         handle, buffer = c.c_void_p, c.POINTER(_Buffer)
         data, size, text = c.POINTER(c.c_uint8), c.c_size_t, c.c_char_p
         result = c.POINTER(handle)
+        bind("aauth_client_login_ex", [handle, text, text, c.POINTER(_VerificationOptions), c.c_uint32, result], optional=True)
         options = c.POINTER(_Options)
         headers = c.POINTER(_DeviceHeaders)
         shapes = {
@@ -577,13 +578,16 @@ class Client(_NativeClient):
         def choose(_context, phones_json, output):
             try:
                 fields = json.loads(phones_json.decode("utf-8"))
-                phones = tuple(TrustedPhoneNumber(id=value["id"], display_number=value["display_number"])
+                phones = tuple(TrustedPhoneNumber(id=value["id"], display_number=value["display_number"],
+                                                 sms_delivery_status=value.get("sms_delivery_status", 0),
+                                                 allows_trusted_device=value.get("allows_trusted_device", False))
                                for value in fields)
                 phone_id = selected.select_phone(phones)
                 if inspect.isawaitable(phone_id):
                     if inspect.iscoroutine(phone_id): phone_id.close()
                     raise TypeError("Use AsyncDevice for async phone selection")
-                if type(phone_id) is not int or not 0 < phone_id < 2**63:
+                allows_trusted = selected.recover_sms_delivery and any(p.allows_trusted_device for p in phones)
+                if type(phone_id) is not int or not 0 <= phone_id < 2**63 or (phone_id == 0 and not allows_trusted):
                     raise ValueError("Phone selection must return a positive Apple phone ID")
                 output[0] = phone_id
                 return 0
@@ -602,8 +606,13 @@ class Client(_NativeClient):
                 verification = _VerificationOptions(
                     ("automatic", "trusted_device", "sms").index(selected.method),
                     selected.phone_number_id, callback, phone_callback, None)
-                status = self._library._native.aauth_client_login(self._handle, _utf8(email, "Apple ID"),
-                    _utf8(password, "Password"), c.byref(verification), c.byref(result))
+                if selected.recover_sms_delivery:
+                    status = self._library._function("aauth_client_login_ex")(
+                        self._handle, _utf8(email, "Apple ID"), _utf8(password, "Password"),
+                        c.byref(verification), 1, c.byref(result))
+                else:
+                    status = self._library._native.aauth_client_login(self._handle, _utf8(email, "Apple ID"),
+                        _utf8(password, "Password"), c.byref(verification), c.byref(result))
             self._check(status)
             return StoreSession(self._library, result) if store else AccountSession(self._library, result)
         except BaseException:

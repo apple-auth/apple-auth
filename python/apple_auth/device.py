@@ -18,11 +18,19 @@ def _new_device_directory() -> Path:
 
 
 def _prompt_phone(phones: tuple[TrustedPhoneNumber, ...]) -> int:
-    if len(phones) == 1:
+    recovery = any(phone.sms_delivery_status for phone in phones)
+    if len(phones) == 1 and not recovery:
         return phones[0].id
+    if recovery:
+        print(f"SMS delivery failed (HTTP {phones[0].sms_delivery_status}). Select a number to retry.")
+    trusted_allowed = recovery and any(phone.allows_trusted_device for phone in phones)
+    if trusted_allowed:
+        print("0. Use a trusted device")
     for index, phone in enumerate(phones, 1):
         print(f"{index}. {phone.display_number}")
     choice = int(input("Trusted phone number [1]: ").strip() or "1")
+    if choice == 0 and trusted_allowed:
+        return 0
     if not 1 <= choice <= len(phones):
         raise ValueError("Invalid trusted phone number choice")
     return phones[choice - 1].id

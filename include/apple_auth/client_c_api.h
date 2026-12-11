@@ -120,7 +120,9 @@ typedef enum aauth_verification_method {
     AAUTH_VERIFY_SMS = 2
 } aauth_verification_method;
 
-// phones_json is an array of {id, display_number}; return a listed ID, or cancel with nonzero.
+// phones_json is an array of {id, display_number}; recovery also supplies
+// sms_delivery_status and allows_trusted_device. Select a listed ID, or zero to
+// switch methods when allows_trusted_device is true. Nonzero callback result cancels.
 typedef int (*aauth_phone_selection_callback)(void* context,
                                               const char* phones_json,
                                               int64_t* selected);
@@ -171,6 +173,12 @@ aauth_client_login(aauth_client* client,
                       const char* password,
                       const aauth_verification_options* verification,
                       aauth_account_session** output);
+// Optional flags for login_ex(); the original options layout and login ABI are unchanged.
+#define AAUTH_LOGIN_RECOVER_SMS_DELIVERY UINT32_C(1)
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_login_ex(
+    aauth_client* client, const char* email, const char* password,
+    const aauth_verification_options* verification, uint32_t flags,
+    aauth_account_session** output);
 // JSON: account_id, token, expires_at_ms. The account must retain its authenticated sk/c fields.
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_developer_session(
     aauth_client* client, const aauth_account_session* account, aauth_client_buffer* output);

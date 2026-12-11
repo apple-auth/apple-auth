@@ -546,7 +546,7 @@ it is not the Store's six-byte GUID or the ADI file's local hardware binding.
 | --- | --- |
 | `User-Agent` | Caller-supplied macOS TestFlight client profile; must be nonempty |
 | `X-Apple-Device-Model`, `X-Apple-TA-Device` | Mac profile for the session authentication request |
-| `X-Apple-TestFlight-iOS` | Must be the string `"0"` for this Mac authentication path |
+| `X-Apple-TestFlight-iOS` | String `"0"` or compatible `"1"` for this Mac Store authentication path |
 | `X-Apple-Rosetta-Available` | Rosetta capability value from that profile |
 | `X-Apple-AMD-M` | Supplied by the Mac `StoreSession` adapter |
 | `X-Apple-Store-Front` | Supplied by the saved Store session |
@@ -1363,7 +1363,16 @@ callback and does not accept these SMS-selection options.
 | `method` | `"automatic"` | `"automatic"` follows the server challenge; `"trusted_device"` chooses a trusted device; `"sms"` chooses SMS. Example: `Verification(method="sms")`. |
 | `code` | `None` | No-argument callback returning the six-digit code as a string. Example: `Verification(code=lambda: input("Code: ").strip())`. `Device` prompts when absent; native `Client` requires a callback when challenged. |
 | `phone_number_id` | `0` | Zero discovers trusted numbers; a positive signed 64-bit phone ID assigned by Apple skips discovery and selection. Example: `Verification(method="sms", phone_number_id=1)`, only if Apple previously returned ID `1` for this account. |
-| `select_phone` | `None` | Callback receiving `tuple[TrustedPhoneNumber, ...]` and returning a positive phone ID assigned by Apple. Example: `Verification(method="sms", select_phone=lambda phones: phones[0].id)`. It is unused with an explicit `phone_number_id`. |
+| `select_phone` | `None` | Callback receiving `tuple[TrustedPhoneNumber, ...]` and returning a positive phone ID assigned by Apple. Example: `Verification(method="sms", select_phone=lambda phones: phones[0].id)`. It is unused with an explicit `phone_number_id` unless delivery recovery is enabled. |
+
+`recover_sms_delivery=True` enables explicit SMS delivery recovery (default:
+`False`). After HTTP 423, 429 or 5xx, the selector receives the same numbers with
+`sms_delivery_status` and `allows_trusted_device`. Return a listed ID to retry or
+`0` to switch to trusted-device verification only when allowed. SMS-only Apple
+challenges cannot switch methods. At most three delivery requests are made;
+there are no retries without a selector decision. Explicit phone IDs also perform
+phone discovery in this mode. `Device` prompts before each retry; callback
+exceptions cancel. `AsyncDevice` supports the same flag and async selectors.
 
 `TrustedPhoneNumber.id` is Apple's identifier, not a list index or the phone
 number itself. `display_number` is the masked string supplied by Apple.
@@ -1586,6 +1595,7 @@ loads the identity metadata instead of taking model/OS/serial arguments.
 | --- | --- | --- |
 | `method` | `.automatic` | `.automatic`, `.trustedDevice`, `.sms`; applies to GrandSlam `Device.login`. |
 | `phoneNumberID` | `0` | Positive trusted number ID to use directly; `0` discovers the account's numbers. |
+| `recoverSMSDelivery` | `false` | Enables the same bounded SMS recovery as Python. The selector receives optional `smsDeliveryStatus` / `allowsTrustedDevice`; return `0` only when switching to trusted devices is allowed. |
 | `selectPhone` | `nil` | Async callback taking `[TrustedPhoneNumber]` and returning a listed `id`. Each number has `id` and masked `displayNumber`. |
 | `code` | Required | Async callback returning the verification code as `String`. |
 
@@ -1751,7 +1761,7 @@ apple_auth::ClientOptions configured_options(apple_auth::Transport custom_transp
 The URL in that shape example must be replaced by an actual permitted endpoint.
 
 `VerificationOptions` fields are `code` (empty callback), `method=automatic`,
-`phone_number_id=0`, and `select_phone` (empty callback). Its method values are
+`phone_number_id=0`, `select_phone` (empty callback) and `recover_sms_delivery=false`. Its method values are
 `automatic`, `trusted_device`, `sms`; number entries have `id`, `display_number`.
 
 ```cpp
@@ -1846,6 +1856,7 @@ status before reading outputs; the snippets below show argument layouts.
 | `aauth_client_config` | Zero-initialize; `directory`, `options`, `platform`, `mac_device`, `iphone_device`, `serial_number`, `headers`, `headers_json`, `state`, `state_size`. See below. |
 | `aauth_device_headers` | Device-profile `user_agent`, `client_info`; `NULL`/empty preserves defaults. Protocol-specific requests may replace them; use `headers_json` for global overrides. |
 | `headers_json` | Optional JSON object of strings, e.g. `{"Accept-Language":"pl-PL"}`. |
+| `aauth_client_login_ex` | Accepts the existing verification options plus a `uint32_t flags`; `AAUTH_LOGIN_RECOVER_SMS_DELIVERY` enables bounded recovery. `aauth_client_login` and the original options layout remain ABI-compatible. |
 | `aauth_verification_options` | `method`, `phone_number_id`, `code`, `select_phone`, `context`; the verification context is independent of transport context. |
 | `aauth_http_request` | `url`, `method`, `headers_json`, `body`, `body_size`; body size is in bytes. |
 | `aauth_http_response` | `status`, allocated `body`, allocated `headers_json`; response headers are a JSON array of pairs. |

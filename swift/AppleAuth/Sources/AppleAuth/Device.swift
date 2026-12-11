@@ -207,7 +207,12 @@ public final class Device: @unchecked Sendable {
                 select_phone: verification?.selectPhone == nil ? nil : phoneCallback,
                 context: Unmanaged.passUnretained(self.bridge).toOpaque())
             var session: OpaquePointer?
-            try checkClient(aauth_client_login(self.handle, email, password, &options, &session))
+            if verification?.recoverSMSDelivery == true {
+                try checkClient(aauth_client_login_ex(self.handle, email, password, &options,
+                    UInt32(AAUTH_LOGIN_RECOVER_SMS_DELIVERY), &session))
+            } else {
+                try checkClient(aauth_client_login(self.handle, email, password, &options, &session))
+            }
             guard let session else { throw AppleAuthError("Login returned no session") }
             defer { aauth_account_session_free(session) }
             try self.bridge.activeOperation().checkCancellation()

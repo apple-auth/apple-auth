@@ -13,6 +13,8 @@ class TrustedPhoneNumber:
 
     id: int
     display_number: str
+    sms_delivery_status: int = 0
+    allows_trusted_device: bool = False
 
 
 @dataclass(frozen=True)
@@ -23,8 +25,11 @@ class Verification:
     method: Literal["automatic", "trusted_device", "sms"] = "automatic"
     phone_number_id: int = 0
     select_phone: Callable[[tuple[TrustedPhoneNumber, ...]], int | Awaitable[int]] | None = None
+    recover_sms_delivery: bool = False
 
     def __post_init__(self):
+        if type(self.recover_sms_delivery) is not bool:
+            raise TypeError("recover_sms_delivery must be a bool")
         if self.method not in ("automatic", "trusted_device", "sms"):
             raise ValueError("Verification method must be automatic, trusted_device or sms")
         if type(self.phone_number_id) is not int or not 0 <= self.phone_number_id < 2**63:

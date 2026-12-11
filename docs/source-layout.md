@@ -23,7 +23,7 @@ private engines.
 
 `<apple_auth/store_core.hpp>` declares the shared public primitives.
 `<apple_auth/testflight_core.hpp>` remains a compatibility include. The existing
-`APPLE_AUTH_WITH_TESTFLIGHT` build option continues to enable Store/TestFlight
+`APPLE_AUTH_WITH_DOWNLOADS` build option continues to enable Store/TestFlight
 downloads and their dependencies.
 
 ## Fixed data

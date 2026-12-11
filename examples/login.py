@@ -172,6 +172,7 @@ def run(args, *, transport=None, clock=None, credentials_provider=read_credentia
             lambda: library_factory(args.library, dll_directories=args.dll_dir))
         report["library"] = str(library.path)
         report["library_version"] = library.version
+        library.collect_http_timings = True
         client = measurements.measure("identity_init", "Initializing local device identity",
             lambda: library.client(directory, device_platform=args.device, mac_model=args.mac_model,
                                    macos_version=args.macos_version, macos_build=args.macos_build,

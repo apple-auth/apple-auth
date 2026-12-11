@@ -58,6 +58,12 @@ class HttpResponse:
 
 
 @dataclass(frozen=True)
+class DownloadResponse:
+    status: int
+    content_length: int = -1
+
+
+@dataclass(frozen=True)
 class HttpTiming:
     method: str
     host: str

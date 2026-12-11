@@ -1,8 +1,11 @@
+#if defined(APPLE_AUTH_WITH_TESTFLIGHT) && !defined(APPLE_AUTH_WITH_DOWNLOADS)
+#define APPLE_AUTH_WITH_DOWNLOADS
+#endif
 #include "client/client_internal.hpp"
 #include "client/state_storage.hpp"
 #include "crypto/backend.hpp"
 #include <apple_auth/client_c_api.h>
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
 #include <apple_auth/appstore.hpp>
 #include <apple_auth/testflight.hpp>
 #endif
@@ -28,7 +31,7 @@ struct aauth_store_session {
 struct aauth_store_client {
     StoreClient value;
 };
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
 struct aauth_testflight_client {
     TestFlightClient value;
 };
@@ -205,7 +208,20 @@ void write_response(const HttpResponse &response, aauth_client_buffer *output) {
                output);
 }
 
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+DownloadTransport download_transport(aauth_download_callback callback, void* context) {
+    if (!callback) return {};
+    return [callback, context](const std::string& url, const std::filesystem::path& path) {
+        const auto utf8 = path.u8string();
+        const std::string destination(utf8.begin(), utf8.end());
+        aauth_download_response response{0, -1};
+        if (callback(context, url.c_str(), destination.c_str(), &response) != 0) {
+            throw apple_auth::Error(ErrorCode::network, "Download transport callback failed");
+        }
+        return DownloadResponse{response.status, response.content_length};
+    };
+}
+
 ByteView json_input(const std::uint8_t *data, std::size_t size) {
     require(data && size && size <= 1024 * 1024);
     return {data, size};
@@ -627,7 +643,7 @@ aauth_status aauth_client_save_session(const char* filename, const uint8_t* data
 }
 aauth_status aauth_client_features(aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         constexpr bool downloads = true;
 #else
         constexpr bool downloads = false;
@@ -730,12 +746,51 @@ aauth_status aauth_store_session_testflight_context(const aauth_store_session *s
     });
 }
 
+aauth_status aauth_testflight_client_set_download_transport(
+    aauth_testflight_client* client, aauth_download_callback download, void* context) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client);
+        client->value.set_download_transport(download_transport(download, context));
+#else
+        (void)client; (void)download; (void)context;
+        throw apple_auth::Error(ErrorCode::unsupported, "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_appstore_ios_client_set_download_transport(
+    aauth_appstore_ios_client* client, aauth_download_callback download, void* context) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client);
+        client->value.set_download_transport(download_transport(download, context));
+#else
+        (void)client; (void)download; (void)context;
+        throw apple_auth::Error(ErrorCode::unsupported, "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_appstore_mac_client_set_download_transport(
+    aauth_appstore_mac_client* client, aauth_download_callback download, void* context) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client);
+        client->value.set_download_transport(download_transport(download, context));
+#else
+        (void)client; (void)download; (void)context;
+        throw apple_auth::Error(ErrorCode::unsupported, "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
 aauth_status aauth_testflight_client_create(const uint8_t *data, size_t size,
                                             const aauth_client_options *transport,
                                             const char *options_json,
                                             aauth_testflight_client **output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(output);
         auto result = std::make_unique<aauth_testflight_client>(aauth_testflight_client{
             TestFlightClient(json_input(data, size), client_options(transport).transport,
@@ -748,7 +803,7 @@ aauth_status aauth_testflight_client_create(const uint8_t *data, size_t size,
         (void)options_json;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -758,7 +813,7 @@ aauth_status aauth_testflight_client_from_store_cookies(const uint8_t *data, siz
                                                         const char *options_json,
                                                         aauth_testflight_client **output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(output);
         auto result = std::make_unique<aauth_testflight_client>(aauth_testflight_client{
             TestFlightClient::from_store_cookies(json_input(data, size),
@@ -772,7 +827,7 @@ aauth_status aauth_testflight_client_from_store_cookies(const uint8_t *data, siz
         (void)options_json;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -780,27 +835,27 @@ aauth_status aauth_testflight_client_from_store_cookies(const uint8_t *data, siz
 aauth_status aauth_testflight_client_serialize(const aauth_testflight_client *client,
                                                aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && output);
         copy_buffer(client->value.serialize(), output);
 #else
         (void)client;
         (void)output;
-        throw apple_auth::Error(ErrorCode::unsupported, "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+        throw apple_auth::Error(ErrorCode::unsupported, "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
 
 aauth_status aauth_testflight_client_save(const aauth_testflight_client *client, const char *path) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client);
         client->value.save(utf8_path(path));
 #else
         (void)client;
         (void)path;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -808,14 +863,14 @@ aauth_status aauth_testflight_client_save(const aauth_testflight_client *client,
 aauth_status aauth_testflight_client_catalog(aauth_testflight_client *client,
                                              aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && output);
         copy_buffer(client->value.catalog(), output);
 #else
         (void)client;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -824,7 +879,7 @@ aauth_status aauth_testflight_client_install_metadata(aauth_testflight_client *c
                                                       const char *bundle,
                                                       aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && bundle && output);
         copy_buffer(client->value.install_metadata(bundle), output);
 #else
@@ -832,7 +887,7 @@ aauth_status aauth_testflight_client_install_metadata(aauth_testflight_client *c
         (void)bundle;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -841,7 +896,7 @@ aauth_status aauth_testflight_client_download_ipa(aauth_testflight_client *clien
                                               const char *path, int include_sinf,
                                               aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && bundle && output && (include_sinf == 0 || include_sinf == 1));
         const auto result = client->value.download(bundle, utf8_path(path), include_sinf != 0);
         write_json({{"archive", archive_info(result.archive)},
@@ -855,7 +910,7 @@ aauth_status aauth_testflight_client_download_ipa(aauth_testflight_client *clien
         (void)include_sinf;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -865,7 +920,7 @@ aauth_status aauth_appstore_ios_client_create(const uint8_t *data, size_t size,
                                               const char *headers_json,
                                               aauth_appstore_ios_client **output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(output);
         auto result = std::make_unique<aauth_appstore_ios_client>(aauth_appstore_ios_client{
             AppStoreIosClient(json_input(data, size), client_options(transport).transport,
@@ -878,7 +933,7 @@ aauth_status aauth_appstore_ios_client_create(const uint8_t *data, size_t size,
         (void)headers_json;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -886,7 +941,7 @@ aauth_status aauth_appstore_ios_client_create(const uint8_t *data, size_t size,
 aauth_status aauth_appstore_ios_client_catalog(aauth_appstore_ios_client *client, uint64_t app_id,
                                                aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         copy_buffer(client->value.catalog(app_id), output);
 #else
@@ -894,7 +949,7 @@ aauth_status aauth_appstore_ios_client_catalog(aauth_appstore_ios_client *client
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -902,7 +957,7 @@ aauth_status aauth_appstore_ios_client_catalog(aauth_appstore_ios_client *client
 aauth_status aauth_appstore_ios_client_metadata(aauth_appstore_ios_client *client, uint64_t app_id,
                                                 aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         copy_buffer(client->value.metadata(app_id), output);
 #else
@@ -910,7 +965,7 @@ aauth_status aauth_appstore_ios_client_metadata(aauth_appstore_ios_client *clien
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -918,7 +973,7 @@ aauth_status aauth_appstore_ios_client_metadata(aauth_appstore_ios_client *clien
 aauth_status aauth_appstore_ios_client_acquire_free(aauth_appstore_ios_client *client,
                                                     uint64_t app_id, aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         copy_buffer(client->value.acquire_free(app_id), output);
 #else
@@ -926,7 +981,7 @@ aauth_status aauth_appstore_ios_client_acquire_free(aauth_appstore_ios_client *c
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -935,7 +990,7 @@ aauth_status aauth_appstore_ios_client_download_ipa(aauth_appstore_ios_client *c
                                                 const char *path, int include_sinf,
                                                 aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output && (include_sinf == 0 || include_sinf == 1));
         const auto r = client->value.download(app_id, utf8_path(path), include_sinf != 0);
         write_json({{"offer",
@@ -958,7 +1013,7 @@ aauth_status aauth_appstore_ios_client_download_ipa(aauth_appstore_ios_client *c
         (void)include_sinf;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -970,7 +1025,7 @@ aauth_status aauth_appstore_mac_client_create(const aauth_store_session *session
                                               const char *headers_json,
                                               aauth_appstore_mac_client **output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(session && country && output);
         auto result = std::make_unique<aauth_appstore_mac_client>(aauth_appstore_mac_client{
             AppStoreMacClient(session->value, utf8_path(directory), country,
@@ -985,7 +1040,7 @@ aauth_status aauth_appstore_mac_client_create(const aauth_store_session *session
         (void)headers_json;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -993,7 +1048,7 @@ aauth_status aauth_appstore_mac_client_create(const aauth_store_session *session
 aauth_status aauth_appstore_mac_client_catalog(aauth_appstore_mac_client *client, uint64_t app_id,
                                                aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         copy_buffer(client->value.catalog(app_id), output);
 #else
@@ -1001,7 +1056,7 @@ aauth_status aauth_appstore_mac_client_catalog(aauth_appstore_mac_client *client
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1009,7 +1064,7 @@ aauth_status aauth_appstore_mac_client_catalog(aauth_appstore_mac_client *client
 aauth_status aauth_appstore_mac_client_metadata(aauth_appstore_mac_client *client, uint64_t app_id,
                                                 aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         copy_buffer(client->value.metadata(app_id), output);
 #else
@@ -1017,7 +1072,7 @@ aauth_status aauth_appstore_mac_client_metadata(aauth_appstore_mac_client *clien
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1026,7 +1081,7 @@ aauth_status aauth_appstore_mac_client_download(aauth_appstore_mac_client *clien
                                                 const char *path, int package,
                                                 aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output && (package == 0 || package == 1));
         const auto r = package ? client->value.download_package(app_id, utf8_path(path))
                                : client->value.download(app_id, utf8_path(path));
@@ -1052,7 +1107,7 @@ aauth_status aauth_appstore_mac_client_download(aauth_appstore_mac_client *clien
         (void)package;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1061,7 +1116,7 @@ aauth_status aauth_generate_kbsync(uint64_t dsid, const uint8_t *hardware, size_
                                    const uint8_t *entropy, size_t entropy_size,
                                    aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(hardware && (hardware_size == 6 || hardware_size == 20) &&
                 (!entropy_size || entropy) && output);
         copy_buffer(generate_kbsync(dsid, {hardware, hardware_size}, {entropy, entropy_size}),
@@ -1074,7 +1129,7 @@ aauth_status aauth_generate_kbsync(uint64_t dsid, const uint8_t *hardware, size_
         (void)entropy_size;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1084,7 +1139,7 @@ aauth_status aauth_unwrap_testflight_transport(const char *source, const char *d
                                                const uint8_t *dp_info, size_t dp_info_size,
                                                aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(hardware && hardware_size == 20 && dp_info && dp_info_size == 88 && output);
         const auto bytes =
             unwrap_testflight_transport(utf8_path(source), utf8_path(destination),
@@ -1099,7 +1154,7 @@ aauth_status aauth_unwrap_testflight_transport(const char *source, const char *d
         (void)dp_info_size;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1107,7 +1162,7 @@ aauth_status aauth_unwrap_testflight_transport(const char *source, const char *d
 aauth_status aauth_normalize_testflight_ipa(const char *source, const char *destination,
                                             const char *bundle, aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(output);
         write_json(archive_info(normalize_testflight_ipa(utf8_path(source), utf8_path(destination),
                                                          bundle ? bundle : "")),
@@ -1118,7 +1173,7 @@ aauth_status aauth_normalize_testflight_ipa(const char *source, const char *dest
         (void)bundle;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1128,7 +1183,7 @@ aauth_status aauth_unwrap_appstore_mac_package(const char *source, const char *d
                                                const uint8_t *dp_info, size_t dp_info_size,
                                                aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(hardware && hardware_size == 6 && dp_info && dp_info_size == 88 && output);
         const auto r =
             unwrap_appstore_mac_package(utf8_path(source), utf8_path(destination),
@@ -1143,7 +1198,7 @@ aauth_status aauth_unwrap_appstore_mac_package(const char *source, const char *d
         (void)dp_info_size;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1153,7 +1208,7 @@ void aauth_testflight_client_free(aauth_testflight_client *client) { delete clie
 aauth_status aauth_appstore_ios_client_offer(aauth_appstore_ios_client *client, uint64_t app_id,
                                              aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         const auto offer = client->value.offer(app_id);
         write_json({{"app_id", offer.app_id},
@@ -1166,7 +1221,7 @@ aauth_status aauth_appstore_ios_client_offer(aauth_appstore_ios_client *client, 
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }
@@ -1174,7 +1229,7 @@ aauth_status aauth_appstore_ios_client_offer(aauth_appstore_ios_client *client, 
 aauth_status aauth_appstore_mac_client_offer(aauth_appstore_mac_client *client, uint64_t app_id,
                                              aauth_client_buffer *output) {
     return guard([&] {
-#ifdef APPLE_AUTH_WITH_TESTFLIGHT
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output);
         const auto offer = client->value.offer(app_id);
         write_json({{"app_id", offer.app_id},
@@ -1186,7 +1241,7 @@ aauth_status aauth_appstore_mac_client_offer(aauth_appstore_mac_client *client, 
         (void)app_id;
         (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
-                                "Rebuild with APPLE_AUTH_WITH_TESTFLIGHT=ON");
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif
     });
 }

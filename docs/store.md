@@ -19,7 +19,7 @@ curl/Schannel.
 
 Store authentication and the Store CLI are built with the regular client.
 TestFlight and ordinary App Store catalog/download APIs additionally require
-`APPLE_AUTH_WITH_TESTFLIGHT=ON`. C, Python and Swift expose the same Store
+`APPLE_AUTH_WITH_DOWNLOADS=ON`. C, Python and Swift expose the same Store
 protocols and optional download clients. The original `Client::login_store()`
 and Python `Device.login_store()` keep their Android Music behavior;
 select Configurator with `StoreClient`, or use `login_store_with_pet()` for Mac.

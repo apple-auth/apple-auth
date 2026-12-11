@@ -93,8 +93,9 @@ internal final class StoreRunner: @unchecked Sendable {
     private let release: @Sendable (OpaquePointer?) -> Void
 
     init(transport: HTTPTransport?, clock: @escaping @Sendable () -> Date = { Date() },
+         downloadTransport: HTTPDownloadTransport? = nil,
          release: @escaping @Sendable (OpaquePointer?) -> Void) {
-        bridge = NativeBridge(transport: transport, clock: clock)
+        bridge = NativeBridge(transport: transport, clock: clock, downloadTransport: downloadTransport)
         self.release = release
     }
 
@@ -130,10 +131,12 @@ internal final class StoreRunner: @unchecked Sendable {
         } onCancel: { operation.cancel() }
     }
 
-    func initialize(_ create: @escaping @Sendable (NativeBridge, UnsafeMutablePointer<OpaquePointer?>) throws -> Void) async throws {
+    func initialize(downloads: (@Sendable (OpaquePointer?, NativeBridge) throws -> Void)? = nil,
+        _ create: @escaping @Sendable (NativeBridge, UnsafeMutablePointer<OpaquePointer?>) throws -> Void) async throws {
         try await perform(allowEmpty: true) { _, bridge in
             try create(bridge, &self.handle)
             guard self.handle != nil else { throw AppleAuthError("Initialization returned no native handle") }
+            try downloads?(self.handle, bridge)
         }
     }
 
@@ -279,12 +282,16 @@ public final class TestFlightClient: Sendable {
     private let runner: StoreRunner
 
     public init(savedSession: Data, encryptionKey: Data? = nil, transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil,
                 options: TestFlightOptions = TestFlightOptions()) async throws {
         let savedSession = try SessionCrypto.decode(savedSession, key: encryptionKey)
-        let runner = StoreRunner(transport: transport, release: { aauth_testflight_client_free($0) })
+        let runner = StoreRunner(transport: transport, downloadTransport: downloadTransport, release: { aauth_testflight_client_free($0) })
         self.runner = runner
         let json = String(decoding: try JSONEncoder().encode(options), as: UTF8.self)
-        try await runner.initialize { bridge, output in
+        try await runner.initialize(downloads: { handle, bridge in
+            try checkClient(aauth_testflight_client_set_download_transport(handle, downloadCallback,
+                Unmanaged.passUnretained(bridge).toOpaque()))
+        }) { bridge, output in
             try withStoreOptions(bridge) { transport, _, _ in
                 try savedSession.withUnsafeBytes { bytes in
                     try checkClient(aauth_testflight_client_create(bytes.bindMemory(to: UInt8.self).baseAddress,
@@ -297,10 +304,14 @@ public final class TestFlightClient: Sendable {
     private init(runner: StoreRunner) { self.runner = runner }
 
     public static func fromStoreCookies(_ context: Data, transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil,
         options: TestFlightOptions = TestFlightOptions()) async throws -> TestFlightClient {
-        let runner = StoreRunner(transport: transport, release: { aauth_testflight_client_free($0) })
+        let runner = StoreRunner(transport: transport, downloadTransport: downloadTransport, release: { aauth_testflight_client_free($0) })
         let json = String(decoding: try JSONEncoder().encode(options), as: UTF8.self)
-        try await runner.initialize { bridge, output in
+        try await runner.initialize(downloads: { handle, bridge in
+            try checkClient(aauth_testflight_client_set_download_transport(handle, downloadCallback,
+                Unmanaged.passUnretained(bridge).toOpaque()))
+        }) { bridge, output in
             try withStoreOptions(bridge) { transport, _, _ in
                 try context.withUnsafeBytes { bytes in
                     try checkClient(aauth_testflight_client_from_store_cookies(bytes.bindMemory(to: UInt8.self).baseAddress,
@@ -313,9 +324,10 @@ public final class TestFlightClient: Sendable {
 
     public static func fromStoreSession(_ session: StoreSession, hardware20: Data,
         macHeaders: [String: String], transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil,
         options: TestFlightOptions = TestFlightOptions()) async throws -> TestFlightClient {
         try await fromStoreCookies(session.testFlightContext(hardware20: hardware20, headers: macHeaders),
-            transport: transport, options: options)
+            transport: transport, downloadTransport: downloadTransport, options: options)
     }
 
     public func close() async throws { try await runner.close() }
@@ -326,14 +338,16 @@ public final class TestFlightClient: Sendable {
     }
 
     public static func deserialize(_ data: Data, encryptionKey: Data? = nil,
-        transport: HTTPTransport? = nil, options: TestFlightOptions = TestFlightOptions()) async throws -> TestFlightClient {
-        try await TestFlightClient(savedSession: data, encryptionKey: encryptionKey, transport: transport, options: options)
+        transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil, options: TestFlightOptions = TestFlightOptions()) async throws -> TestFlightClient {
+        try await TestFlightClient(savedSession: data, encryptionKey: encryptionKey, transport: transport, downloadTransport: downloadTransport, options: options)
     }
 
     public static func load(from file: URL, encryptionKey: Data? = nil,
-        transport: HTTPTransport? = nil, options: TestFlightOptions = TestFlightOptions()) async throws -> TestFlightClient {
+        transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil, options: TestFlightOptions = TestFlightOptions()) async throws -> TestFlightClient {
         _ = try localPath(file)
-        return try await deserialize(SessionCrypto.read(from: file), encryptionKey: encryptionKey, transport: transport, options: options)
+        return try await deserialize(SessionCrypto.read(from: file), encryptionKey: encryptionKey, transport: transport, downloadTransport: downloadTransport, options: options)
     }
 
     public func save(to file: URL, encryptionKey: Data? = nil) async throws {
@@ -366,10 +380,14 @@ public final class TestFlightClient: Sendable {
 
 public final class AppStoreIosClient: Sendable {
     private let runner: StoreRunner
-    public init(context: Data, transport: HTTPTransport? = nil, headers: [String: String] = [:]) async throws {
-        let runner = StoreRunner(transport: transport, release: { aauth_appstore_ios_client_free($0) })
+    public init(context: Data, transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil, headers: [String: String] = [:]) async throws {
+        let runner = StoreRunner(transport: transport, downloadTransport: downloadTransport, release: { aauth_appstore_ios_client_free($0) })
         self.runner = runner
-        try await runner.initialize { bridge, output in
+        try await runner.initialize(downloads: { handle, bridge in
+            try checkClient(aauth_appstore_ios_client_set_download_transport(handle, downloadCallback,
+                Unmanaged.passUnretained(bridge).toOpaque()))
+        }) { bridge, output in
             try withStoreOptions(bridge, headers: headers) { transport, _, json in
                 try context.withUnsafeBytes { bytes in
                     try checkClient(aauth_appstore_ios_client_create(bytes.bindMemory(to: UInt8.self).baseAddress,
@@ -379,8 +397,9 @@ public final class AppStoreIosClient: Sendable {
         }
     }
     public convenience init(session: StoreSession, country: String, transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil,
                             headers: [String: String] = [:]) async throws {
-        try await self.init(context: session.iosContext(country: country), transport: transport, headers: headers)
+        try await self.init(context: session.iosContext(country: country), transport: transport, downloadTransport: downloadTransport, headers: headers)
     }
     public func close() async throws { try await runner.close() }
     public func catalog(appID: UInt64) async throws -> Data {
@@ -408,12 +427,16 @@ public final class AppStoreIosClient: Sendable {
 public final class AppStoreMacClient: Sendable {
     private let runner: StoreRunner
     public init(session: StoreSession, storeDirectory: URL, country: String, transport: HTTPTransport? = nil,
+        downloadTransport: HTTPDownloadTransport? = nil,
                 userAgent: String? = nil, clientInfo: String? = nil, headers: [String: String] = [:],
                 clock: @escaping @Sendable () -> Date = { Date() }) async throws {
-        let runner = StoreRunner(transport: transport, clock: clock, release: { aauth_appstore_mac_client_free($0) })
+        let runner = StoreRunner(transport: transport, clock: clock, downloadTransport: downloadTransport, release: { aauth_appstore_mac_client_free($0) })
         self.runner = runner
         let path = try localPath(storeDirectory), country = try checkedString(country)
-        try await runner.initialize { bridge, output in
+        try await runner.initialize(downloads: { handle, bridge in
+            try checkClient(aauth_appstore_mac_client_set_download_transport(handle, downloadCallback,
+                Unmanaged.passUnretained(bridge).toOpaque()))
+        }) { bridge, output in
             try withStoreOptions(bridge, userAgent: userAgent, clientInfo: clientInfo, headers: headers) { options, overrides, json in
                 try withStore(session.plist) { store in
                     try checkClient(aauth_appstore_mac_client_create(store, path, country, options, overrides, json, output))

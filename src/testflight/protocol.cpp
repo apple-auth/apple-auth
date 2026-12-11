@@ -391,7 +391,7 @@ Json Engine::install_metadata(const std::string& bundle) {
 
 TestFlightDownload
 download_testflight_ipa(Engine& client, const std::string& bundle, const Path& destination,
-                        bool include_sinf) {
+                        bool include_sinf, const DownloadTransport& transport) {
     require(!std::filesystem::exists(destination), "IPA output already exists");
     auto parent = destination.parent_path();
     if (parent.empty()) {
@@ -405,7 +405,7 @@ download_testflight_ipa(Engine& client, const std::string& bundle, const Path& d
                            ? archivedetail::sinf_records(metadata.value("sinf", Json()))
                            : std::vector<Bytes>{};
     write_private(work / "install-metadata.json", bytes(metadata.dump(2)));
-    const auto length = download_file(text(metadata, "url"), work / "transport.bin");
+    const auto length = download_file(text(metadata, "url"), work / "transport.bin", transport);
     unwrap_transport(work / "transport.bin",
                      work / "applezip.ipa",
                      client.hardware(),

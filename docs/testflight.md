@@ -3,7 +3,8 @@
 [Complete integration guide](full-docs.md) · [Store authentication](store.md)
 
 The optional C++ TestFlight module uses the existing SDK crypto and HTTPS stack:
-MbedTLS primitives and curl with Schannel on Windows. ZIP processing adds
+MbedTLS primitives with configurable HTTP and download transports. Desktop curl
+builds use Schannel on Windows; Swift uses URLSession. ZIP processing adds
 libzip/zlib and a pinned open-source LZFSE decoder.
 It also has [C, Python and Swift bindings](full-docs.md#store-bindings), enabled
 by the same native build option.
@@ -15,7 +16,7 @@ Store path described in [Store authentication](store.md).
 Enable it when configuring the SDK:
 
 ```sh
-cmake -S . -B build/testflight -DAPPLE_AUTH_WITH_TESTFLIGHT=ON
+cmake -S . -B build/testflight -DAPPLE_AUTH_WITH_DOWNLOADS=ON
 cmake --build build/testflight --config Release
 ```
 

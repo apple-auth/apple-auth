@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .models import HttpResponse
 from .native import (AccountSession, Client, Library, StoreSession, _NativeClient,
-                     _Options, _DeviceHeaders, _Request, _TwoFactor, _path, _utf8)
+                     _Options, _DeviceHeaders, _Request, _TwoFactor, _Download, _path, _utf8)
 
 STORE_PROTOCOLS = ("android_music", "macos_accounts", "configurator")
 
@@ -42,6 +42,26 @@ def _app_id(value):
 
 
 class _StoreOwner(_NativeClient):
+    def _set_download_transport(self, kind, transport):
+        if transport is None:
+            return
+        def download(_context, url, path, output):
+            try:
+                reply = transport(url.decode("utf-8"), Path(path.decode("utf-8")))
+                output.contents.status = reply.status
+                output.contents.content_length = reply.content_length
+                return 0
+            except BaseException as error:
+                self._callback_error = error
+                return -1
+        self._download_callback = _Download(download)
+        try:
+            self._check(self._library._function(
+                f"aauth_{kind}_client_set_download_transport")(self._handle, self._download_callback, None))
+        except BaseException:
+            self.close()
+            raise
+
     def _start(self, library=None, transport=None, clock=None):
         library = library if isinstance(library, Library) else Library(library)
         self._init_callbacks(library, transport, clock)
@@ -75,7 +95,7 @@ class StoreClient(_StoreOwner):
     _free_name = "aauth_store_client_free"
 
     def __init__(self, directory, protocol="android_music", *, library=None,
-                 transport=None, clock=None, user_agent=None, client_info=None, headers=None):
+                 transport=None, clock=None, user_agent=None, client_info=None, headers=None, download_transport=None):
         if protocol not in STORE_PROTOCOLS:
             raise ValueError(f"protocol must be one of {STORE_PROTOCOLS}")
         self.protocol = protocol
@@ -156,7 +176,7 @@ class TestFlightClient(_StoreOwner):
     _free_name = "aauth_testflight_client_free"
 
     def __init__(self, saved_session, *, library=None, transport=None, headers=None,
-                 device_model=None, device_name=None, _from_cookies=False):
+                 device_model=None, device_name=None, download_transport=None, _from_cookies=False):
         self._start(library, transport)
         data, size = _data(saved_session)
         options = {"headers": json.loads(_headers(headers))}
@@ -166,6 +186,7 @@ class TestFlightClient(_StoreOwner):
             options["deviceName"] = device_name
         function = "aauth_testflight_client_from_store_cookies" if _from_cookies else "aauth_testflight_client_create"
         self._create(function, data, size, c.byref(self._options), json.dumps(options).encode("utf-8"))
+        self._set_download_transport("testflight", download_transport)
 
     @classmethod
     def load(cls, filename, *, encryption_key=None, **options):
@@ -215,7 +236,7 @@ class TestFlightClient(_StoreOwner):
 class AppStoreIosClient(_StoreOwner):
     _free_name = "aauth_appstore_ios_client_free"
 
-    def __init__(self, context, country=None, *, library=None, transport=None, headers=None):
+    def __init__(self, context, country=None, *, library=None, transport=None, headers=None, download_transport=None):
         if isinstance(context, StoreSession):
             if country is None:
                 raise ValueError("country is required with a StoreSession")
@@ -224,6 +245,7 @@ class AppStoreIosClient(_StoreOwner):
         self._start(library, transport)
         data, size = _data(context)
         self._create("aauth_appstore_ios_client_create", data, size, c.byref(self._options), _headers(headers))
+        self._set_download_transport("appstore_ios", download_transport)
 
     @classmethod
     def load(cls, filename, **options):
@@ -252,7 +274,7 @@ class AppStoreMacClient(_StoreOwner):
     _free_name = "aauth_appstore_mac_client_free"
 
     def __init__(self, session, store_directory, country, *, library=None, transport=None,
-                 clock=None, user_agent=None, client_info=None, headers=None):
+                 clock=None, user_agent=None, client_info=None, headers=None, download_transport=None):
         session._require_open()
         self._start(library or session._library, transport, clock)
         if session._library is not self._library:
@@ -261,6 +283,7 @@ class AppStoreMacClient(_StoreOwner):
                                    _utf8(client_info, "Client-Info") if client_info is not None else None)
         self._create("aauth_appstore_mac_client_create", session._handle, _path(store_directory),
                      _utf8(country, "Country"), c.byref(self._options), c.byref(overrides), _headers(headers))
+        self._set_download_transport("appstore_mac", download_transport)
 
     def catalog(self, app_id):
         return self._bytes("aauth_appstore_mac_client_catalog", _app_id(app_id))

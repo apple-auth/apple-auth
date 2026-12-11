@@ -38,6 +38,7 @@ class AppStoreIosClient {
     AppStoreIosClient& operator=(const AppStoreIosClient&) = delete;
 
     APPLE_AUTH_CLIENT_EXPORT Bytes catalog(std::uint64_t app_id);
+    APPLE_AUTH_CLIENT_EXPORT void set_download_transport(DownloadTransport transport);
     APPLE_AUTH_CLIENT_EXPORT AppStoreIosOffer offer(std::uint64_t app_id);
 
     APPLE_AUTH_CLIENT_EXPORT Bytes metadata(std::uint64_t app_id);
@@ -97,6 +98,7 @@ class AppStoreMacClient {
     AppStoreMacClient& operator=(const AppStoreMacClient&) = delete;
 
     APPLE_AUTH_CLIENT_EXPORT Bytes catalog(std::uint64_t app_id);
+    APPLE_AUTH_CLIENT_EXPORT void set_download_transport(DownloadTransport transport);
     APPLE_AUTH_CLIENT_EXPORT AppStoreMacOffer offer(std::uint64_t app_id);
 
     APPLE_AUTH_CLIENT_EXPORT Bytes metadata(std::uint64_t app_id);

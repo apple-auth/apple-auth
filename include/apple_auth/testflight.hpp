@@ -54,6 +54,7 @@ class TestFlightClient {
         std::optional<ByteView> encryption_key = {}, Transport transport = {}, TestFlightOptions options = {});
     APPLE_AUTH_CLIENT_EXPORT void save(const std::filesystem::path& session_file, ByteView encryption_key) const;
     APPLE_AUTH_CLIENT_EXPORT Bytes catalog();
+    APPLE_AUTH_CLIENT_EXPORT void set_download_transport(DownloadTransport transport);
     APPLE_AUTH_CLIENT_EXPORT Bytes install_metadata(const std::string& bundle);
     APPLE_AUTH_CLIENT_EXPORT void save_catalog(const std::filesystem::path& file);
     APPLE_AUTH_CLIENT_EXPORT void save_install_metadata(const std::string& bundle,

@@ -42,10 +42,15 @@ For Visual Studio, use `build/windows` and add `--config Release`.
 | --- | --- | --- |
 | `APPLE_AUTH_WITH_CLIENT` | `ON` | HTTPS, GrandSlam and Store clients |
 | `APPLE_AUTH_WITH_CURL` | `ON` on desktop | Built-in transport; `OFF` uses the supplied callback |
-| `APPLE_AUTH_WITH_TESTFLIGHT` | `OFF` | TestFlight and iOS/macOS App Store clients; requires client and curl |
+| `APPLE_AUTH_WITH_DOWNLOADS` | `OFF` | TestFlight and iOS/macOS App Store clients; requires client; supports custom HTTP/download transports |
 | `BUILD_SHARED_LIBS` | `ON` on desktop | Shared libraries, required by Python |
 | `APPLE_AUTH_BUILD_EXAMPLES` | `ON` for standalone desktop builds | CLI and OTP tool |
 | `APPLE_AUTH_SANITIZERS` | `OFF` | Address/undefined-behavior checks with GCC/Clang |
+
+`APPLE_AUTH_WITH_TESTFLIGHT=ON` remains an alias that enables downloads.
+When both cache options are present, either enabled option enables downloads.
+Build with `-DAPPLE_AUTH_WITH_DOWNLOADS=ON -DAPPLE_AUTH_WITH_CURL=OFF` to
+use external HTTP and download transports.
 
 With vcpkg, core-only builds also need `VCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`.
 The download option adds libzip, zlib and a pinned LZFSE source dependency.
@@ -57,7 +62,7 @@ on each desktop platform. CLI executables also require `APPLE_AUTH_BUILD_EXAMPLE
 On a Mac with Xcode, Python 3.10+, CMake and Ninja:
 
 ```sh
-python tools/build_apple.py --with-client --include-macos
+python tools/build_apple.py --with-client --with-downloads --include-macos
 ```
 
 This builds iOS 13+ device/Intel-simulator slices, an iOS 14+ arm64 simulator slice,
@@ -66,9 +71,9 @@ and a universal macOS 12+ slice.
 `apple_auth.xcframework.zip` contains the native C/C++ library. Dependencies are
 merged into the static library. The account client uses CoreFoundation for plists
 and Swift's URLSession for HTTP, without curl/libplist. Python is installed separately.
-Omit `--with-client` for the transport-independent core only.
+Omit both `--with-client` and `--with-downloads` for the transport-independent core.
 
-GitHub Actions checks macOS shared/static builds on Intel and Apple Silicon,
+GitHub Actions checks macOS shared/static builds on Apple Silicon,
 links all iOS slices, checks Swift imports, and uploads the XCFramework.
 
 ## Swift
@@ -120,7 +125,8 @@ The extension supplies a mapping or iterable of `(name, address)` pairs and must
 stay loaded while the library is in use. Pass the resulting `Library` as
 `library=` when creating clients or loading sessions. For either loading method,
 `collect_http_timings=False` disables the observer for all clients created with
-that library. The default continues to record timings in `client.http_timings`.
+that library. Collection is disabled by default; pass `collect_http_timings=True`
+to record timings in `client.http_timings`.
 
 The Python package includes `apple-roots.pem` for custom HTTPS transports.
 To supplement your transport's default trust store, use
@@ -129,6 +135,47 @@ where `files` is imported from `importlib.resources`.
 
 Use `session.guid` and `session.user_agent` on a `StoreSession` to read its device
 information without serializing the session credentials.
+
+### Download transports
+
+Enable `APPLE_AUTH_WITH_DOWNLOADS=ON` for all three download clients. The
+legacy `APPLE_AUTH_WITH_TESTFLIGHT=ON` alias is also accepted.
+`APPLE_AUTH_WITH_CURL=OFF` supports external HTTP and download transports.
+Swift packages built with `tools/build_apple.py --with-downloads --include-macos`
+include these clients and default to URLSession for API requests and file downloads.
+The release workflow builds this configuration.
+
+API requests use the existing bounded response transport. File downloads use a
+separate transport so large IPA/package files can be written with bounded memory.
+Swift constructors and TestFlight factories accept `downloadTransport:`:
+
+```swift
+let client = try await AppStoreIosClient(
+    context: context,
+    transport: apiTransport,
+    downloadTransport: { source, destination in
+        // Fetch source into destination using your HTTP client.
+        // Return the actual HTTP status and Content-Length (-1 if unknown).
+        try await myDownloader.fetch(source, to: destination)
+    })
+```
+
+The default URLSession downloader follows up to five HTTPS redirects, verifies
+TLS, disables cookie and credential storage, supports task cancellation, and
+bounds files to 16 GiB. Custom transports must enforce HTTPS/TLS and avoid sending
+account cookies or headers to the CDN. They must finish all file writes before
+returning, including when cancelled. The SDK supplies a new temporary path,
+validates HTTP 200 and a nonempty file matching the reported length, publishes
+the file without overwriting an existing destination, and removes partial files
+on failure.
+
+Python clients accept `download_transport=` with a callable
+`(url: str, destination: Path) -> DownloadResponse`. C++ clients expose
+`set_download_transport(DownloadTransport)`. C callers use the corresponding
+`aauth_*_client_set_download_transport()` function. Setter calls must be serialized
+with other client operations, and callbacks must remain alive while installed.
+An unset download transport selects curl when enabled. Builds without curl
+require an external downloader for file transfers.
 
 | Operation | API |
 | --- | --- |

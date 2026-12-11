@@ -39,8 +39,7 @@ native signatures; the focused guides linked below cover protocol internals.
 | iOS App Store catalog, metadata, free license and IPA | Optional | Optional | Optional | Optional | `apple-auth-appstore` |
 | macOS App Store catalog, metadata, asset and checked `.pkg` | Optional | Optional | Optional | Optional | `apple-auth-appstore --mac` |
 
-The optional rows require `APPLE_AUTH_WITH_TESTFLIGHT=ON`. Despite its name, this
-option enables all three download clients. They are part of `apple_auth::client`,
+The optional rows require `APPLE_AUTH_WITH_DOWNLOADS=ON`, which enables all three download clients. They are part of `apple_auth::client`,
 not separate CMake targets. Python and C `login_store` use Android Apple Music
 even when the device's GrandSlam preset is Mac. Use the explicit Store clients
 or Mac PET entry point for the other protocols. All language bindings use the
@@ -110,19 +109,19 @@ own ADI/SAP flow and is separate from the routes in the diagram.
 ## Build and install
 
 Desktop builds need CMake 3.24+, a C++20 compiler and Mbed TLS 2.28/3.6. The
-account client adds curl 7.85+ and nlohmann/json 3.10+; Windows/Linux also use
+account client adds nlohmann/json 3.10+ and optionally curl 7.85+; Windows/Linux also use
 libplist 2.3+. Apple builds use CoreFoundation plists. Mbed TLS 4 is unsupported.
 
 | CMake option | Default | Effect |
 | --- | --- | --- |
 | `APPLE_AUTH_WITH_CLIENT` | `ON` | HTTP provisioning, account and Store clients |
 | `APPLE_AUTH_WITH_CURL` | `ON` on desktop | Built-in HTTPS transport |
-| `APPLE_AUTH_WITH_TESTFLIGHT` | `OFF` | TestFlight and both App Store download clients |
+| `APPLE_AUTH_WITH_DOWNLOADS` | `OFF` | TestFlight and both App Store download clients |
 | `BUILD_SHARED_LIBS` | `ON` on desktop | Shared native libraries; required by Python |
 | `APPLE_AUTH_BUILD_EXAMPLES` | `ON` for standalone desktop builds | CLI executables and OTP tool |
 | `APPLE_AUTH_SANITIZERS` | `OFF` | Address/undefined-behavior checks with GCC/Clang |
 
-`APPLE_AUTH_WITH_TESTFLIGHT=ON` requires both the client and curl. It adds libzip,
+`APPLE_AUTH_WITH_DOWNLOADS=ON` requires the account client. It adds libzip,
 zlib and a pinned LZFSE source dependency. With vcpkg, CMake selects the `client`
 and `testflight` manifest features before toolchain initialization. LZFSE is
 fetched separately; use `FETCHCONTENT_SOURCE_DIR_LZFSE` for an existing checkout
@@ -135,7 +134,7 @@ With Xcode command-line tools and Homebrew:
 
 ```sh
 brew install cmake ninja pkgconf mbedtls@3 curl nlohmann-json libzip zlib
-cmake --preset release -DAPPLE_AUTH_WITH_TESTFLIGHT=ON -DCMAKE_PREFIX_PATH="$(brew --prefix mbedtls@3);$(brew --prefix curl);$(brew --prefix zlib)"
+cmake --preset release -DAPPLE_AUTH_WITH_DOWNLOADS=ON -DCMAKE_PREFIX_PATH="$(brew --prefix mbedtls@3);$(brew --prefix curl);$(brew --prefix zlib)"
 cmake --build --preset release
 cmake --install build/release --prefix "$PWD/install"
 ```
@@ -146,7 +145,7 @@ For Ubuntu 24.04:
 
 ```sh
 sudo apt install cmake ninja-build g++ pkg-config git libmbedtls-dev libcurl4-gnutls-dev libplist-dev nlohmann-json3-dev libzip-dev zlib1g-dev
-cmake --preset release -DAPPLE_AUTH_WITH_TESTFLIGHT=ON
+cmake --preset release -DAPPLE_AUTH_WITH_DOWNLOADS=ON
 cmake --build --preset release
 cmake --install build/release --prefix "$PWD/install"
 ```
@@ -157,7 +156,7 @@ With Visual Studio 2022, Git, CMake and vcpkg available, set `VCPKG_ROOT` to the
 vcpkg checkout, then run in PowerShell:
 
 ```powershell
-cmake -S . -B build/windows -A x64 -DAPPLE_AUTH_WITH_TESTFLIGHT=ON -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake -S . -B build/windows -A x64 -DAPPLE_AUTH_WITH_DOWNLOADS=ON -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 cmake --build build/windows --config Release
 cmake --install build/windows --config Release --prefix "$PWD/install"
 ```
@@ -189,17 +188,18 @@ To produce the package yourself, use a Mac with full Xcode, Python 3.10+, CMake
 and Ninja:
 
 ```sh
-python tools/build_apple.py --with-client --include-macos
+python tools/build_apple.py --with-client --with-downloads --include-macos
 ```
 
 The output is `build/apple/package/AppleAuth.zip`, plus the native XCFramework
 archive. It contains iOS 13+ device/Intel-simulator slices, an iOS 14+ arm64
 simulator slice and universal macOS 12+ libraries. The account client uses
-Swift URLSession and CoreFoundation without curl/libplist. This packaging path
-does not enable the optional download clients. Their Swift types are available,
-but operations return an unsupported-feature error until linked to a native
-client built with downloads enabled and its curl/ZIP dependencies. The default
-Apple archive supports all three Store authentication protocols through URLSession.
+Swift URLSession and CoreFoundation. The release packaging command includes
+`--with-downloads`, building all three download clients with libzip, zlib and LZFSE.
+CDN files use URLSession download tasks with bounded memory. Supply
+`downloadTransport:` to customize downloads independently of `transport:`.
+Omit `--with-downloads` for an account-only package. The v0.1.4 release archives
+were built without download clients; rebuild with the command above to enable them.
 
 ## Account authentication
 
@@ -746,6 +746,55 @@ accepts `clock`. `Library().features` reports `store_protocols` and `downloads`.
 Older native libraries can still serve existing Python APIs; new methods require
 rebuilding the native library.
 
+### Embedding Python bindings in an extension
+
+Since v0.1.4, `Library.from_symbols(symbols, collect_http_timings=False)`
+binds the C API of a statically linked SDK using function addresses exported by
+the embedding extension. `symbols` may be a mapping or an iterable of
+`(C_symbol_name, integer_address)` pairs. The SDK supplies the ctypes signatures,
+including optional functions, return types and buffer ownership.
+
+```python
+from my_app import _native
+from my_app._vendor import apple_auth
+
+library = apple_auth.Library.from_symbols(
+    _native.apple_auth_symbols(),
+    collect_http_timings=False,
+)
+device = apple_auth.AsyncDevice.memory(
+    platform="android",
+    library=library,
+    transport=my_http_transport,
+)
+```
+
+The extension implements `apple_auth_symbols()` and exports the addresses of its
+linked `aauth_*` functions. Keep the extension loaded for the entire lifetime of
+the `Library` and every client/session using it. Required functions must be present
+with the SDK's C calling convention. Optional download functions may be omitted
+in account-only builds. `Library.from_symbols()` validates address values and
+reports missing required functions during construction. The returned library
+works with `Device`, `AsyncDevice`, standalone Store/download clients and session
+loaders through their existing `library=` parameter.
+
+`Library(path, collect_http_timings=False)` also leaves the timing collector
+disabled by default. Pass `collect_http_timings=True` to either loading method
+to append request metadata to each client's `http_timings` list.
+With collection disabled, no timing observer is installed. Custom HTTP transports use
+the same `HttpRequest`/`HttpResponse` and native buffer ownership rules.
+
+The Python package may be copied into a private namespace such as
+`my_app._vendor.apple_auth`. Imports are relative. Its `apple-roots.pem` resource
+is available to custom HTTPS transports through `importlib.resources.files()`.
+Load those certificates into a transport's default trust context to supplement
+system roots. The same package resource supplies the native curl trust bundle.
+
+`StoreSession.guid` and `StoreSession.user_agent`, added in v0.1.4, expose device
+metadata without exporting the full credential-bearing session plist. The C
+`aauth_store_session_info()` JSON includes `guid` and `user_agent` alongside
+`account_id`, `storefront` and `protocol`. C++ exposes `guid()` and `user_agent()`.
+
 ### Swift
 
 Store/download clients serialize operations on background queues and accept async
@@ -901,16 +950,94 @@ CLI's header/profile flags.
 C++ `Transport` receives `HttpRequest` and returns `HttpResponse`; preserve
 repeated response headers, especially `Set-Cookie`. Python supports custom
 transports/clocks through `Device` or `Library().client(...)`; the latter exposes
-`http_timings`. Swift accepts async `HTTPTransport` with URLSession as the default.
-Custom transports on download clients handle session/catalog/metadata requests;
-CDN streaming still uses built-in HTTPS. Store/TF authentication headers and
-cookies are not forwarded to the CDN.
+`http_timings` when `Library(collect_http_timings=True)` is selected.
+Swift accepts async `HTTPTransport` with URLSession as the default.
+Custom HTTP transports handle session/catalog/metadata requests; the separate
+download transport writes CDN responses to files. Store/TF authentication headers
+and cookies are not forwarded to the CDN.
 
 Serialize calls on each C/C++ or synchronous Python client. Use separate state
 directories for independent clients; do not concurrently mutate one saved
 identity. `AsyncDevice` and Swift serialize native operations per device and
 support async verification callbacks/cancellation. Swift runs native work on a
 background queue. Re-entering the same device from a native callback is unsupported.
+
+### File download transports
+
+`APPLE_AUTH_WITH_DOWNLOADS=ON` enables TestFlight and both App Store download
+clients with either the built-in curl transport or external transports.
+`APPLE_AUTH_WITH_TESTFLIGHT=ON` remains a compatibility alias. If both cache
+options are present, either enabled option enables downloads.
+
+API responses are buffered and limited to 16 MiB. IPA/package transfers use a
+separate file transport with bounded memory. Account request headers and cookies
+are not supplied to the download callback. The signed CDN URL carries its own
+authorization.
+
+| Binding | Configure the file transport |
+| --- | --- |
+| C++ | `client.set_download_transport(DownloadTransport)` on all three clients |
+| C | `aauth_testflight_client_set_download_transport()`, `aauth_appstore_ios_client_set_download_transport()`, `aauth_appstore_mac_client_set_download_transport()` |
+| Python | `download_transport=` on constructors and TestFlight factories |
+| Swift | `downloadTransport:` on constructors and TestFlight factories |
+
+C++ receives `(const std::string& url, const std::filesystem::path& destination)`
+and returns `DownloadResponse{status, content_length}`. Python receives
+`(url: str, destination: Path)` and returns
+`apple_auth.DownloadResponse(status=200, content_length=-1)`.
+The length is the advertised Content-Length, or `-1` when unknown.
+
+```python
+from pathlib import Path
+import shutil
+import urllib.request
+from urllib.parse import urlsplit
+from apple_auth import AppStoreIosClient, DownloadResponse
+
+class HTTPSRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        if urlsplit(new_url).scheme != "https":
+            raise ValueError("Download redirect must use HTTPS")
+        return super().redirect_request(request, response, code, message, headers, new_url)
+
+opener = urllib.request.build_opener(HTTPSRedirects())
+
+def fetch_file(url: str, destination: Path) -> DownloadResponse:
+    with opener.open(url, timeout=600) as response:
+        with destination.open("xb") as output:
+            shutil.copyfileobj(response, output, length=64 * 1024)
+        return DownloadResponse(
+            response.status,
+            int(response.headers.get("Content-Length", "-1")),
+        )
+
+client = AppStoreIosClient(
+    context, library=library,
+    transport=api_transport, download_transport=fetch_file,
+)
+```
+
+Swift receives `(URL, URL)` in an async `HTTPDownloadTransport` and returns
+`HTTPDownloadResponse(status:contentLength:)`. Omitting `downloadTransport:`
+uses the built-in URLSession download delegate. It disables shared cookies and
+credential storage, enforces TLS and up to five HTTPS redirects, limits files to
+16 GiB, and cancels its URLSession task when its caller is cancelled. Custom
+transports must cooperate with cancellation and finish all writes before returning.
+The bridge drains the async transport before native cleanup can remove its file.
+
+The SDK supplies a new temporary destination. The callback writes only to that
+path and returns the actual HTTP status and length. The SDK requires HTTP 200,
+a regular nonempty file no larger than 16 GiB, and a matching length when supplied.
+It publishes the result without overwriting an existing file, and removes partial
+files when the callback fails or validation fails. Existing Store metadata and
+archive validation still run after the transfer.
+
+C callbacks return zero on success or nonzero on failure/cancellation, and fill
+`aauth_download_response`. Their context and function must remain alive while
+installed. Setter calls are serialized with client operations. Passing a null
+callback restores curl in builds that enable it. Builds without curl require a
+file transport for downloading, while catalogs and metadata use the regular
+custom HTTP transport. Existing C options structs retain their layout.
 
 ## Parameter reference with complete examples
 
@@ -1936,13 +2063,14 @@ TF hardware20. `apple-auth`, `apple-auth-store`, `apple-auth-testflight` and
 | iOS App Store CLI inputs | `CONTEXT.json catalog|metadata|download|acquire-free APP_ID OUTPUT`; `download` also accepts trailing `--no-sinf`. |
 | Mac App Store CLI inputs | `--mac STORE_DIR SESSION.plist COUNTRY catalog|metadata|download|package APP_ID OUTPUT` |
 | Apple build `--output` | Default `build/apple`; destination directory for generated archives. |
-| `--with-client` | Include account/Store C APIs and Swift package; off means core only. |
+| `--with-client` | Include account/Store C APIs and Swift package; also enabled by `--with-downloads`. |
+| `--with-downloads` | Include all three download clients and ZIP dependencies; implies `--with-client`. |
 | `--include-macos` | Include universal macOS slice; default off. |
 | `--deployment-target` | Minimum iOS version; defaults to `13.0` with client, `15.0` for core-only. |
 | `--device-only` | Omit simulator slices; default off. Does not suppress an explicitly requested macOS slice. |
 | `--skip-swift-check` | Skip Swift import/type checks for native-build diagnostics; default off. |
 
-For example, `python tools/build_apple.py --with-client --include-macos
+For example, `python tools/build_apple.py --with-client --with-downloads --include-macos
 --device-only --deployment-target 13.0 --output build/apple-device` selects all
 ordinary packaging inputs explicitly; omit `--device-only` for simulator slices.
 Use `--skip-swift-check` only when intentionally checking the native build alone.
@@ -2010,7 +2138,7 @@ transport responses use `aauth_client_buffer_alloc()` as described in the header
 | Symptom | Check / next action |
 | --- | --- |
 | Python cannot load the native library | Build shared client libraries; set `APPLE_AUTH_LIBRARY` and Windows dependency directories if needed |
-| Download API/CLI missing | Reconfigure with `APPLE_AUTH_WITH_TESTFLIGHT=ON`; CLI tools also need examples enabled |
+| Download API/CLI missing | Reconfigure with `APPLE_AUTH_WITH_DOWNLOADS=ON`; CLI tools also need examples enabled |
 | Saved identity does not match requested settings | Keep saved platform/model/serial; OS version/build may be updated together. Use a new directory for another device identity. |
 | ADI profile fails to load | Restore its matching `identity.json` and binding; keep GrandSlam/Store profiles separate |
 | PET rejected before Mac login | Check matching account and saved PET expiry; explicitly perform a new account login when needed |

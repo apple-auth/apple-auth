@@ -16,6 +16,8 @@ MBEDTLS_SHA256 = "4a11f1777bb95bf4ad96721cac945a26e04bf19f57d905f241fe77ebeddf46
 ROOT = Path(__file__).resolve().parents[1]
 JSON_VERSION = "3.12.0"
 JSON_SHA256 = "42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa"
+LIBZIP_VERSION = "1.11.4"
+LIBZIP_SHA256 = "4844595615e2436e3cf1ed46a1b260fbdaf8b8fa8f2b594e8b5d8162c696b8b2"
 
 
 def run(*args):
@@ -41,8 +43,11 @@ def main():
     parser.add_argument("--device-only", action="store_true", help="Build only the arm64 device slice")
     parser.add_argument("--skip-swift-check", action="store_true", help="Check C/C++ independently of Swift")
     parser.add_argument("--with-client", action="store_true", help="Include the account client and Swift package")
+    parser.add_argument("--with-downloads", action="store_true",
+                        help="Include TestFlight and iOS/macOS App Store clients, using URLSession")
     parser.add_argument("--include-macos", action="store_true", help="Include a universal macOS 12+ slice")
     args = parser.parse_args()
+    args.with_client = args.with_client or args.with_downloads
     args.deployment_target = args.deployment_target or ("13.0" if args.with_client else "15.0")
     if sys.platform != "darwin":
         parser.error("Apple builds require macOS and Xcode")
@@ -72,6 +77,14 @@ def main():
             "-DJSON_BuildTests=OFF", f"-DCMAKE_INSTALL_PREFIX={json_prefix}")
         run("cmake", "--install", output / "json-build")
 
+    if args.with_downloads:
+        zip_archive = output / f"libzip-{LIBZIP_VERSION}.tar.gz"
+        download(f"https://codeload.github.com/nih-at/libzip/tar.gz/refs/tags/v{LIBZIP_VERSION}",
+                 zip_archive, LIBZIP_SHA256)
+        zip_source = output / f"libzip-{LIBZIP_VERSION}"
+        if not zip_source.is_dir():
+            subprocess.run(["cmake", "-E", "tar", "xzf", str(zip_archive)], cwd=output, check=True)
+
     libraries = {}
     platforms = [("iphoneos", "arm64")]
     if not args.device_only:
@@ -95,10 +108,20 @@ def main():
             "-DUSE_STATIC_MBEDTLS_LIBRARY=ON", f"-DCMAKE_INSTALL_PREFIX={prefix}")
         run("cmake", "--build", folder / "mbedtls", "--parallel", "3")
         run("cmake", "--install", folder / "mbedtls")
+        if args.with_downloads:
+            run("cmake", "-S", zip_source, "-B", folder / "libzip", *common,
+                "-DENABLE_COMMONCRYPTO=OFF", "-DENABLE_GNUTLS=OFF", "-DENABLE_MBEDTLS=OFF",
+                "-DENABLE_OPENSSL=OFF", "-DENABLE_BZIP2=OFF", "-DENABLE_LZMA=OFF",
+                "-DENABLE_ZSTD=OFF", "-DBUILD_TOOLS=OFF", "-DBUILD_REGRESS=OFF",
+                "-DBUILD_EXAMPLES=OFF", "-DBUILD_DOC=OFF", "-DBUILD_SHARED_LIBS=OFF",
+                f"-DCMAKE_INSTALL_PREFIX={prefix}")
+            run("cmake", "--build", folder / "libzip", "--parallel", "3")
+            run("cmake", "--install", folder / "libzip")
         prefixes = f"{prefix};{json_prefix}" if args.with_client else str(prefix)
         run("cmake", "-S", ROOT, "-B", folder / "core", *common,
             f"-DCMAKE_PREFIX_PATH={prefixes}", f"-DCMAKE_FIND_ROOT_PATH={prefixes}",
             f"-DAPPLE_AUTH_WITH_CLIENT={'ON' if args.with_client else 'OFF'}", "-DAPPLE_AUTH_WITH_CURL=OFF",
+            f"-DAPPLE_AUTH_WITH_DOWNLOADS={'ON' if args.with_downloads else 'OFF'}",
             "-DAPPLE_AUTH_BUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF")
         run("cmake", "--build", folder / "core", "--parallel", "3")
         stage = folder / "install"
@@ -127,6 +150,7 @@ def main():
             run("xcrun", "--sdk", sdk, "clang++", "-target", target, "-isysroot", sdk_path,
                 "-std=c++20", *availability.split(), "-I", headers, probe,
                 f"-Wl,-force_load,{combined}", "-Wl,-fatal_warnings",
+                *(["-lz"] if args.with_downloads else []),
                 *(["-framework", "CoreFoundation"] if args.with_client else []),
                 "-o", folder / f"probe-{architecture}")
             if not args.skip_swift_check:
@@ -155,6 +179,11 @@ def main():
     shutil.copy2(source / "LICENSE", package / "licenses/MbedTLS-XCFramework.txt")
     if args.with_client:
         shutil.copy2(json_source / "LICENSE.MIT", package / "licenses/nlohmann-json-XCFramework.txt")
+    if args.with_downloads:
+        shutil.copy2(zip_source / "LICENSE", package / "licenses/libzip-XCFramework.txt")
+        shutil.copy2(output / platforms[0][0] / "core/_deps/lzfse-src/LICENSE",
+                     package / "licenses/LZFSE-XCFramework.txt")
+    if args.with_client:
         swift_package = package / "AppleAuth"
         shutil.copytree(ROOT / "swift/AppleAuth", swift_package, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".build", ".swiftpm", "Artifacts"))

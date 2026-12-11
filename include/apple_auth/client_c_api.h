@@ -40,6 +40,18 @@ typedef struct aauth_http_response {
     aauth_client_buffer headers_json; // JSON array of [name, value] pairs; allocate like body.
 } aauth_http_response;
 
+typedef struct aauth_download_response {
+    long status;
+    int64_t content_length; // -1 when unknown.
+} aauth_download_response;
+
+// Download the signed HTTPS CDN URL into the supplied new UTF-8 path.
+// Verify TLS, allow only HTTPS redirects and omit account cookies/headers.
+// Return zero on success, nonzero on failure/cancellation. The SDK owns the
+// temporary path, validates status/length and removes partial files on failure.
+typedef int (*aauth_download_callback)(void* context, const char* url,
+                                      const char* destination, aauth_download_response* response);
+
 // All callbacks are synchronous. Request pointers are valid for the callback only.
 // A custom transport allocates its response with aauth_client_buffer_alloc;
 // the library takes ownership, including when the callback returns an error.
@@ -227,7 +239,7 @@ typedef struct aauth_appstore_ios_client aauth_appstore_ios_client;
 typedef struct aauth_appstore_mac_client aauth_appstore_mac_client;
 
 // JSON feature flags, including "downloads". Download symbols are always present;
-// builds without APPLE_AUTH_WITH_TESTFLIGHT return AAUTH_UNSUPPORTED.
+// builds without APPLE_AUTH_WITH_DOWNLOADS return AAUTH_UNSUPPORTED.
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_features(aauth_client_buffer *output);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_create(
     const char *directory, aauth_store_protocol protocol, const aauth_client_options *options,
@@ -259,6 +271,15 @@ APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_session_testflight_context(
 // JSON inputs use explicit lengths. options_json for TestFlight is an optional object
 // with headers (string map), deviceModel and deviceName. Returned query buffers contain
 // the original JSON/plist bytes; download results are JSON metadata, never archive bytes.
+// Serialize setters with all other calls on the client. Keep callback/context alive
+// until the client is freed or replaced. NULL selects curl, when compiled in.
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_testflight_client_set_download_transport(
+    aauth_testflight_client* client, aauth_download_callback download, void* context);
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_appstore_ios_client_set_download_transport(
+    aauth_appstore_ios_client* client, aauth_download_callback download, void* context);
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_appstore_mac_client_set_download_transport(
+    aauth_appstore_mac_client* client, aauth_download_callback download, void* context);
+
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_testflight_client_create(
     const uint8_t *session_json, size_t size, const aauth_client_options *transport,
     const char *options_json, aauth_testflight_client **output);

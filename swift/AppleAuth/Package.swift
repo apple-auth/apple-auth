@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .binaryTarget(name: "apple_auth", path: "Artifacts/apple_auth.xcframework"),
         .target(name: "AppleAuth", dependencies: ["apple_auth"], linkerSettings: [
-            .linkedLibrary("c++"), .linkedFramework("CoreFoundation")
+            .linkedLibrary("c++"), .linkedLibrary("z"), .linkedFramework("CoreFoundation")
         ])
     ]
 )

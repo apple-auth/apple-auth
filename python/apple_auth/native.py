@@ -39,7 +39,12 @@ class _Response(c.Structure):
     _fields_ = [("status", c.c_long), ("body", _Buffer), ("headers_json", _Buffer)]
 
 
+class _DownloadResponse(c.Structure):
+    _fields_ = [("status", c.c_long), ("content_length", c.c_int64)]
+
+
 _Transport = c.CFUNCTYPE(c.c_int, c.c_void_p, c.POINTER(_Request), c.POINTER(_Response))
+_Download = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_char_p, c.c_char_p, c.POINTER(_DownloadResponse))
 _Observer = c.CFUNCTYPE(None, c.c_void_p, c.c_char_p, c.c_char_p, c.c_long, c.c_double)
 _Clock = c.CFUNCTYPE(c.c_int64, c.c_void_p)
 _TwoFactor = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_void_p, c.c_size_t, c.POINTER(c.c_size_t))
@@ -136,7 +141,7 @@ def _dependency_directories(library: Path, supplied) -> list[Path]:
 
 class Library:
     def __init__(self, path: str | os.PathLike | None = None, *, dll_directories=(),
-                 collect_http_timings: bool = True):
+                 collect_http_timings: bool = False):
         self.collect_http_timings = collect_http_timings
         self.path = Path(path).expanduser().resolve() if path is not None else find_library()
         if not self.path.is_file():
@@ -151,7 +156,7 @@ class Library:
         self._bind_api()
 
     @classmethod
-    def from_symbols(cls, symbols, *, collect_http_timings: bool = True) -> Library:
+    def from_symbols(cls, symbols, *, collect_http_timings: bool = False) -> Library:
         """Bind a statically linked SDK using (C symbol name, integer address) pairs.
 
         The embedding extension must keep the functions loaded for this Library's lifetime.
@@ -264,6 +269,8 @@ class Library:
             bind(name, arguments, optional=True)
         for kind in ("store", "testflight", "appstore_ios", "appstore_mac"):
             bind(f"aauth_{kind}_client_free", [handle], None, optional=True)
+        for kind in ("testflight", "appstore_ios", "appstore_mac"):
+            bind(f"aauth_{kind}_client_set_download_transport", [handle, _Download, handle], optional=True)
 
     def _function(self, name):
         function = getattr(self._native, name, None)

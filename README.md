@@ -88,18 +88,21 @@ cmake --build --preset release
 ```
 
 Requires CMake 3.24+, Mbed TLS 2.28/3.6 and, for the account client,
-curl 7.85+ and nlohmann/json 3.10+. Windows/Linux also require libplist 2.3+.
+nlohmann/json 3.10+, plus curl 7.85+ when the built-in HTTP transport is enabled.
+Windows/Linux also require libplist 2.3+.
 [Other platforms, installation and iOS builds →](docs/usage.md#build)
 
 ## TestFlight
 
-Optional `APPLE_AUTH_WITH_TESTFLIGHT=ON` adds `TestFlightClient` and
+Optional `APPLE_AUTH_WITH_DOWNLOADS=ON` adds `TestFlightClient` and
 `apple-auth-testflight`. The authentication/download path is Mac PET → Mac SAP1 →
 Mac Store authentication → a new Mac TF session → iOS catalog → fresh kbSync →
 encrypted IPA. Mac Store authentication is available through the C++ client and
 `apple-auth-store`; saved Mac Store cookies can also be reused.
 [Authentication APIs and CLI workflows](docs/store.md).
-It uses the SDK's MbedTLS/curl stack; Windows HTTPS uses Schannel.
+Downloads support custom file transports. Swift uses URLSession by default;
+desktop builds with curl enabled also provide a built-in download transport.
+The old `APPLE_AUTH_WITH_TESTFLIGHT=ON` spelling remains a compatibility alias.
 [Build, commands and boundaries](docs/testflight.md).
 
 ## App Store
@@ -126,7 +129,7 @@ Store protocols and download clients are exposed in C++, C, Python and Swift.
 Use `StoreClient` for explicit Android Music/Configurator protocols and
 `Device.login_store_with_pet()` / Swift `loginStoreWithPET()` for Mac PET login.
 The existing `login_store()` keeps its Android Music default. Download bindings
-require a native build with `APPLE_AUTH_WITH_TESTFLIGHT=ON`.
+require a native build with `APPLE_AUTH_WITH_DOWNLOADS=ON`.
 [Python, Swift and C workflows](docs/full-docs.md#store-bindings).
 
 ## C++ / C

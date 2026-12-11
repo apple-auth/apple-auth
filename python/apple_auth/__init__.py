@@ -1,5 +1,5 @@
 """Apple authentication, Store protocols and optional TestFlight/App Store downloads."""
-from .models import DeviceInfo, HttpRequest, HttpResponse, HttpTiming, Session, TrustedPhoneNumber, Verification
+from .models import DeviceInfo, DownloadResponse, HttpRequest, HttpResponse, HttpTiming, Session, TrustedPhoneNumber, Verification
 from .native import AccountSession, Client, DEVICE_PLATFORMS, Library, NativeError, StoreSession, find_library
 from .device import Device
 from .async_device import AsyncDevice
@@ -9,7 +9,7 @@ from .store import (StoreClient, TestFlightClient, AppStoreIosClient, AppStoreMa
 
 __version__ = "0.1.4"
 __all__ = [
-    "AccountSession", "AsyncDevice", "Client", "DEVICE_PLATFORMS", "Device", "DeviceInfo",
+    "AccountSession", "AsyncDevice", "Client", "DEVICE_PLATFORMS", "Device", "DeviceInfo", "DownloadResponse",
     "HttpRequest", "HttpResponse", "HttpTiming", "Library", "NativeError", "Session",
     "TrustedPhoneNumber", "Verification",
     "StoreSession", "find_library",

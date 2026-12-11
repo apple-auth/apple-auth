@@ -164,6 +164,7 @@ void validate_ipa(const Path& file, AppStoreIosDownload& result) {
 struct AppStoreIosClient::Impl {
     Json context;
     Transport transport;
+    DownloadTransport download_transport;
     std::uint64_t dsid = 0;
     Bytes hardware;
     Headers headers;
@@ -315,6 +316,11 @@ AppStoreIosClient::AppStoreIosClient(const StoreSession& session,
                                      Headers headers)
     : AppStoreIosClient(session.ios_context(country), std::move(transport), std::move(headers)) {}
 
+void AppStoreIosClient::set_download_transport(DownloadTransport transport) {
+    require(bool(impl_), "App Store client is closed");
+    impl_->download_transport = std::move(transport);
+}
+
 AppStoreIosClient::~AppStoreIosClient() = default;
 AppStoreIosClient::AppStoreIosClient(AppStoreIosClient&&) noexcept = default;
 AppStoreIosClient& AppStoreIosClient::operator=(AppStoreIosClient&&) noexcept = default;
@@ -407,7 +413,7 @@ AppStoreIosDownload AppStoreIosClient::download(std::uint64_t app_id, const Path
     write_private(result.material_directory / "download-metadata.plist", encode_plist(metadata));
     const auto& item = metadata.at("songList").at(0);
     const auto source = result.material_directory / "original-CDN-encrypted.ipa";
-    result.bytes = download_file(item.at("URL").get<std::string>(), source);
+    result.bytes = download_file(item.at("URL").get<std::string>(), source, impl_->download_transport);
     require(item.contains("asset-info") &&
                 result.bytes == item.at("asset-info").at("file-size").get<std::uint64_t>(),
             "IPA size differs from Store metadata");
@@ -448,6 +454,7 @@ struct AppStoreMacClient::Impl {
     StoreSession session;
     StoreClient store;
     Transport transport;
+    DownloadTransport download_transport;
     Json state;
     std::string country, guid;
     Bytes hardware;
@@ -587,6 +594,11 @@ AppStoreMacClient::AppStoreMacClient(const StoreSession& session,
     : impl_(std::make_unique<Impl>(
           session, std::move(directory), std::move(country), std::move(options))) {}
 
+void AppStoreMacClient::set_download_transport(DownloadTransport transport) {
+    require(bool(impl_), "App Store client is closed");
+    impl_->download_transport = std::move(transport);
+}
+
 AppStoreMacClient::~AppStoreMacClient() = default;
 AppStoreMacClient::AppStoreMacClient(AppStoreMacClient&&) noexcept = default;
 AppStoreMacClient& AppStoreMacClient::operator=(AppStoreMacClient&&) noexcept = default;
@@ -632,7 +644,7 @@ AppStoreMacClient::Impl::download(std::uint64_t id, const Path& destination, boo
     write_private(result.material_directory / "download-metadata.plist", encode_plist(response));
     const auto source = result.material_directory / "original-CDN-Mac.asset";
     result.original_path = source;
-    result.bytes = download_file(item.at("URL").get<std::string>(), source);
+    result.bytes = download_file(item.at("URL").get<std::string>(), source, download_transport);
     require(result.bytes == item.at("asset-info").at("file-size").get<std::uint64_t>(),
             "Mac asset size differs from Store metadata");
     auto expected_md5 = item.at("md5").get<std::string>();

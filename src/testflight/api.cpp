@@ -18,6 +18,7 @@ Transport selected(Transport transport) {
 struct TestFlightClient::Impl {
     netdetail::Json context;
     tfdetail::Engine engine;
+    DownloadTransport download_transport;
 
     Impl(netdetail::Json saved, Transport transport, TestFlightOptions options)
         : context(std::move(saved)), engine(context, std::move(transport), std::move(options)) {}
@@ -98,6 +99,11 @@ Bytes TestFlightClient::catalog() {
     return netdetail::bytes(impl_->engine.catalog().dump(2));
 }
 
+void TestFlightClient::set_download_transport(DownloadTransport transport) {
+    netdetail::require(bool(impl_), "TestFlight client is closed");
+    impl_->download_transport = std::move(transport);
+}
+
 Bytes TestFlightClient::install_metadata(const std::string& bundle) {
     return netdetail::bytes(impl_->engine.install_metadata(bundle).dump(2));
 }
@@ -115,7 +121,8 @@ void TestFlightClient::save_install_metadata(const std::string& bundle,
 
 TestFlightDownload TestFlightClient::download(const std::string& bundle,
                                               const std::filesystem::path& path, bool include_sinf) {
-    return tfdetail::download_testflight_ipa(impl_->engine, bundle, path, include_sinf);
+    return tfdetail::download_testflight_ipa(impl_->engine, bundle, path, include_sinf,
+                                             impl_->download_transport);
 }
 
 std::uint64_t unwrap_testflight_transport(const std::filesystem::path& input,

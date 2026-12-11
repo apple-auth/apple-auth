@@ -29,6 +29,15 @@ struct HttpResponse {
 };
 
 using Transport = std::function<HttpResponse(const HttpRequest&)>;
+struct DownloadResponse {
+    long status = 0;
+    std::int64_t content_length = -1; // -1 when the server does not supply a length.
+};
+// Fetch the signed HTTPS CDN URL into the supplied new file, using bounded memory.
+// Do not forward account headers/cookies. Verify TLS and HTTPS redirects.
+// The SDK validates the response and publishes the file only after success.
+using DownloadTransport =
+    std::function<DownloadResponse(const std::string&, const std::filesystem::path&)>;
 using TwoFactor = std::function<std::string()>;
 
 enum class VerificationMethod {

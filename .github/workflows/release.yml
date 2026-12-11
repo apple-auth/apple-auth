@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: brew install cmake ninja
-      - run: python tools/build_apple.py --with-client --include-macos
+      - run: python tools/build_apple.py --with-client --with-downloads --include-macos
       - run: swift build --package-path build/apple/package/AppleAuth
       - name: Package checksums and release notes
         run: |

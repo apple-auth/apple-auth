@@ -25,7 +25,8 @@ void apply_xcode_headers(Headers& headers);
 Bytes bytes(const std::string& value);
 std::string str(View value);
 Bytes read_file(const Path& path, std::size_t limit = 64 * 1024);
-std::uint64_t download_file(const std::string& url, const Path& destination);
+std::uint64_t download_file(const std::string& url, const Path& destination,
+                            const DownloadTransport& transport = {});
 void write_private(const Path& path, View data);
 Bytes random_bytes(std::size_t size);
 Bytes unhex(const std::string& value);

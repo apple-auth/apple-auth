@@ -5,7 +5,7 @@
 Choose [iOS IPA downloads](#ios-app-store) or
 [macOS assets and packages](#macos-app-store).
 
-Build with `APPLE_AUTH_WITH_TESTFLIGHT=ON`; both clients share the SDK HTTPS and
+Build with `APPLE_AUTH_WITH_DOWNLOADS=ON`; both clients share the SDK HTTP transport and
 download stack. Windows uses MbedTLS and curl/Schannel.
 [C, Python and Swift bindings](full-docs.md#store-bindings) expose the same native clients.
 

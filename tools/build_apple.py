@@ -127,7 +127,7 @@ def main():
         stage = folder / "install"
         run("cmake", "--install", folder / "core", "--prefix", stage)
         combined = folder / "libapple_auth.a"
-        run("xcrun", "libtool", "-static", "-o", combined, *sorted((stage / "lib").glob("libapple_auth*.a")),
+        run("xcrun", "libtool", "-static", "-o", combined, *sorted((stage / "lib").glob("*.a")),
             *sorted((prefix / "lib").rglob("*.a")))
         headers = stage / "include"
         exported = "client_c_api.h" if args.with_client else "c_api.h"

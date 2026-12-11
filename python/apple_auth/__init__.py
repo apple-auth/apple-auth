@@ -7,7 +7,7 @@ from .store import (StoreClient, StoreTransport, TestFlightClient, AppStoreIosCl
                     STORE_PROTOCOLS, generate_kbsync, unwrap_testflight_transport,
                     normalize_testflight_ipa, unwrap_appstore_mac_package)
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 __all__ = [
     "AccountSession", "AsyncDevice", "Client", "DEVICE_PLATFORMS", "Device", "DeviceInfo", "DownloadResponse",
     "HttpRequest", "HttpResponse", "HttpTiming", "Library", "NativeError", "Session",

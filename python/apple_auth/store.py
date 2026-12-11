@@ -94,16 +94,48 @@ class StoreClient(_StoreOwner):
     """Standalone Store identity; protocol defaults to Android Music for compatibility."""
     _free_name = "aauth_store_client_free"
 
-    def __init__(self, directory, protocol="android_music", *, library=None,
-                 transport=None, clock=None, user_agent=None, client_info=None, headers=None, download_transport=None):
-        if protocol not in STORE_PROTOCOLS:
+    def __init__(self, directory=None, protocol=None, *, library=None,
+                 initial_state=None, encryption_key=None, transport=None, clock=None,
+                 user_agent=None, client_info=None, headers=None, download_transport=None):
+        from .crypto import _decode, _key
+        if protocol is not None and protocol not in STORE_PROTOCOLS:
             raise ValueError(f"protocol must be one of {STORE_PROTOCOLS}")
-        self.protocol = protocol
+        if directory is not None and initial_state is not None:
+            raise ValueError("Restore Store snapshots into memory, without a directory")
+        self._encryption_key = _key(encryption_key) if encryption_key is not None else None
         self._start(library, transport, clock)
         overrides = _DeviceHeaders(_utf8(user_agent, "User-Agent") if user_agent is not None else None,
                                    _utf8(client_info, "Client-Info") if client_info is not None else None)
-        self._create("aauth_store_client_create", _path(directory), STORE_PROTOCOLS.index(protocol),
-                     c.byref(self._options), c.byref(overrides), _headers(headers))
+        if initial_state is None:
+            self.protocol = protocol or "android_music"
+            if directory is None:
+                self._library._function("aauth_store_client_state")
+            self._create("aauth_store_client_create", _path(directory) if directory is not None else None,
+                         STORE_PROTOCOLS.index(self.protocol), c.byref(self._options),
+                         c.byref(overrides), _headers(headers))
+        else:
+            raw, size = _data(_decode(initial_state, self._encryption_key, self._library))
+            self._create("aauth_store_client_from_state", raw, size, c.byref(self._options),
+                         c.byref(overrides), _headers(headers))
+            try:
+                selected = c.c_int()
+                self._check(self._library._function("aauth_store_client_protocol")(self._handle, c.byref(selected)))
+                self.protocol = STORE_PROTOCOLS[selected.value]
+                if protocol is not None and protocol != self.protocol:
+                    raise ValueError("Store protocol differs from saved snapshot")
+            except BaseException:
+                self.close()
+                raise
+
+    @classmethod
+    def memory(cls, *, initial_state=None, protocol=None, **options):
+        """Keep Store identity/ADI in RAM; snapshots restore their original protocol."""
+        return cls(protocol=protocol, initial_state=initial_state, **options)
+
+    def serialize_state(self):
+        """Snapshot identity/ADI, optionally encrypted. Serialize StoreSession separately."""
+        from .crypto import _encode
+        return _encode(self._bytes("aauth_store_client_state"), self._encryption_key, self._library)
 
     def provision(self):
         self._prepare()

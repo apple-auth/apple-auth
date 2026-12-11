@@ -3,6 +3,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <cmath>
 #include <limits>
+#include <string_view>
 
 namespace apple_auth::netdetail {
 namespace {
@@ -129,7 +130,8 @@ CFTypeRef encode(const Json& value, unsigned depth) {
 
 Json parse_plist(View input) {
     require(!input.empty() && input.size() <= 16 * 1024 * 1024, "Invalid plist size");
-    require(str(input).find("<!ENTITY") == std::string::npos, "Plist entities are unsupported");
+    const std::string_view text(reinterpret_cast<const char*>(input.data()), input.size());
+    require(text.find("<!ENTITY") == std::string_view::npos, "Plist entities are unsupported");
     Owned data(CFDataCreate(kCFAllocatorDefault, input.data(), static_cast<CFIndex>(input.size())));
     CFErrorRef error = nullptr;
     const auto value = CFPropertyListCreateWithData(kCFAllocatorDefault,

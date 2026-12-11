@@ -6,6 +6,7 @@
 #include <climits>
 #include <fstream>
 #include <memory>
+#include <string_view>
 #ifndef __APPLE__
 #include <plist/plist.h>
 #endif
@@ -346,7 +347,8 @@ plist_t json_plist(const Json& v) {
 
 Json parse_plist(View input) {
     require(!input.empty() && input.size() <= 16 * 1024 * 1024, "Invalid plist size");
-    require(str(input).find("<!ENTITY") == std::string::npos, "Plist entities are unsupported");
+    const std::string_view text(reinterpret_cast<const char*>(input.data()), input.size());
+    require(text.find("<!ENTITY") == std::string_view::npos, "Plist entities are unsupported");
     plist_t node = nullptr;
     plist_format_t format{};
     const auto result = plist_from_memory(

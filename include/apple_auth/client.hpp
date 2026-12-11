@@ -184,6 +184,13 @@ class StoreSession {
 // The default protocol is Android Music.
 class StoreClient {
   public:
+    APPLE_AUTH_CLIENT_EXPORT explicit StoreClient(ClientOptions options = {});
+    APPLE_AUTH_CLIENT_EXPORT explicit StoreClient(StoreProtocol protocol, ClientOptions options = {});
+    // Restore identity/Store ADI into RAM; Store sessions are serialized separately.
+    APPLE_AUTH_CLIENT_EXPORT StoreClient(ByteView state, ClientOptions options = {},
+                                         std::optional<ByteView> encryption_key = {});
+    APPLE_AUTH_CLIENT_EXPORT Bytes serialize_state(std::optional<ByteView> encryption_key = {}) const;
+    APPLE_AUTH_CLIENT_EXPORT StoreProtocol protocol() const noexcept;
     APPLE_AUTH_CLIENT_EXPORT explicit StoreClient(std::filesystem::path directory,
                                                   ClientOptions options = {});
     APPLE_AUTH_CLIENT_EXPORT StoreClient(std::filesystem::path directory,

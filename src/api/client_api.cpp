@@ -662,7 +662,7 @@ aauth_status aauth_client_features(aauth_client_buffer *output) {
 #else
         constexpr bool downloads = false;
 #endif
-        write_json({{"store_protocols", true}, {"store_core", true},
+        write_json({{"store_protocols", true}, {"store_core", true}, {"store_memory", true},
                     {"downloads", downloads}, {"session_encryption", true}}, output);
     });
 }
@@ -674,14 +674,35 @@ aauth_status aauth_store_client_create(const char *directory, aauth_store_protoc
     return guard([&] {
         require(output && protocol >= AAUTH_STORE_ANDROID_MUSIC &&
                 protocol <= AAUTH_STORE_CONFIGURATOR);
+        auto config = store_options(options, headers, headers_json);
+        const auto kind = static_cast<StoreProtocol>(protocol);
         auto result = std::make_unique<aauth_store_client>(aauth_store_client{
-            StoreClient(utf8_path(directory), static_cast<StoreProtocol>(protocol),
-                        store_options(options, headers, headers_json))});
+            directory ? StoreClient(utf8_path(directory), kind, std::move(config))
+                      : StoreClient(kind, std::move(config))});
         *output = result.release();
     });
 }
 
 void aauth_store_client_free(aauth_store_client *client) { delete client; }
+
+aauth_status aauth_store_client_from_state(const uint8_t* data, size_t size,
+    const aauth_client_options* options, const aauth_device_headers* headers,
+    const char* headers_json, aauth_store_client** output) {
+    return guard([&] {
+        require(output && data && size > 0 && size <= netdetail::maximum_state_size);
+        auto result = std::make_unique<aauth_store_client>(aauth_store_client{
+            StoreClient(ByteView(data, size), store_options(options, headers, headers_json))});
+        *output = result.release();
+    });
+}
+
+aauth_status aauth_store_client_state(const aauth_store_client* client, aauth_client_buffer* output) {
+    return guard([&] { require(client && output); copy_buffer(client->value.serialize_state(), output); });
+}
+
+aauth_status aauth_store_client_protocol(const aauth_store_client* client, aauth_store_protocol* output) {
+    return guard([&] { require(client && output); *output = static_cast<aauth_store_protocol>(client->value.protocol()); });
+}
 
 aauth_status aauth_store_client_provision(aauth_store_client *client) {
     return guard([&] {

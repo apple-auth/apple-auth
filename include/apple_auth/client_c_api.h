@@ -250,6 +250,15 @@ APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_create(
     const char *directory, aauth_store_protocol protocol, const aauth_client_options *options,
     const aauth_device_headers *headers, const char *headers_json, aauth_store_client **output);
 APPLE_AUTH_CLIENT_EXPORT void aauth_store_client_free(aauth_store_client *client);
+// create() accepts directory=NULL for RAM. State snapshots contain identity/ADI,
+// not account sessions or live HTTP/SAP state. Restore chooses the saved protocol.
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_from_state(
+    const uint8_t* data, size_t size, const aauth_client_options* options,
+    const aauth_device_headers* headers, const char* headers_json, aauth_store_client** output);
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_state(
+    const aauth_store_client* client, aauth_client_buffer* output);
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_protocol(
+    const aauth_store_client* client, aauth_store_protocol* output);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_provision(aauth_store_client *client);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_store_client_headers(aauth_store_client *client,
                                                                  aauth_client_buffer *output);

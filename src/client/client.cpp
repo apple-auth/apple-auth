@@ -1,10 +1,10 @@
 #include "client/client_internal.hpp"
+#include "client/device_validation.hpp"
 #include "client/state_storage.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <ctime>
-#include <regex>
 
 namespace apple_auth {
 namespace {
@@ -68,14 +68,11 @@ bool has_iphone_options(const IPhoneDevice& device) {
 }
 
 void validate_iphone_device(const IPhoneDevice& device) {
-    static const std::regex model("iPhone[0-9]+,[0-9]+");
-    static const std::regex version("[0-9]{1,2}\\.[0-9]{1,2}(\\.[0-9]{1,2})?");
-    static const std::regex build("[0-9]{2}[A-Z][0-9]{1,5}[a-z]?");
-    require(device.model.size() <= 64 && std::regex_match(device.model, model),
+    require(device.model.size() <= 64 && valid_apple_model(device.model, "iPhone", false),
             "Invalid iPhone model identifier; expected e.g. iPhone19,4");
-    require(device.ios_version.size() <= 8 && std::regex_match(device.ios_version, version),
+    require(device.ios_version.size() <= 8 && valid_os_version(device.ios_version),
             "Invalid iOS version; expected e.g. 27.2");
-    require(device.ios_build.size() <= 9 && std::regex_match(device.ios_build, build),
+    require(device.ios_build.size() <= 9 && valid_os_build(device.ios_build),
             "Invalid iOS build; expected e.g. 24B91020");
 }
 
@@ -98,14 +95,11 @@ IPhoneDevice resolve_iphone_device(const IPhoneDevice& requested, IPhoneDevice s
 }
 
 void validate_mac_device(const MacDevice& device) {
-    static const std::regex model("Mac[A-Za-z]*[0-9]+,[0-9]+");
-    static const std::regex version("[0-9]{1,2}\\.[0-9]{1,2}(\\.[0-9]{1,2})?");
-    static const std::regex build("[0-9]{2}[A-Z][0-9]{1,5}[a-z]?");
-    require(device.model.size() <= 64 && std::regex_match(device.model, model),
+    require(device.model.size() <= 64 && valid_apple_model(device.model, "Mac", true),
             "Invalid Mac model identifier; expected e.g. MacBookPro18,3 or Mac14,2");
-    require(device.macos_version.size() <= 8 && std::regex_match(device.macos_version, version),
+    require(device.macos_version.size() <= 8 && valid_os_version(device.macos_version),
             "Invalid macOS version; expected e.g. 14.4.1");
-    require(device.macos_build.size() <= 9 && std::regex_match(device.macos_build, build),
+    require(device.macos_build.size() <= 9 && valid_os_build(device.macos_build),
             "Invalid macOS build; expected e.g. 23E224");
 }
 

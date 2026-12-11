@@ -303,9 +303,11 @@ ProvisioningEntropy ProvisioningEntropy::random() {
 
 struct ProvisioningSession::Impl {
     Bytes challenge;
-    detail::ProvisioningProfileStart start;
+    detail::ProvisioningProfileStart start{};
     Bytes store_packet;
     bool finished = false;
+    void initialize(ByteView input, const HardwareId& hardware, std::uint32_t seconds,
+                    ProfilePlatform platform, ProfileKind kind, const ProvisioningEntropy& entropy);
 };
 
 ProvisioningSession::ProvisioningSession(ByteView challenge,
@@ -320,25 +322,7 @@ ProvisioningSession::ProvisioningSession(ByteView challenge,
                                          ProfilePlatform platform,
                                          const ProvisioningEntropy& entropy)
     : impl_(std::make_unique<Impl>()) {
-    checked([&] {
-        detail::ProvisioningBodyEntropy body{};
-        std::copy_n(entropy.body.begin(), 32, body.session_random.begin());
-        std::copy_n(entropy.body.begin() + 32, 20, body.first_nonce.begin());
-        std::copy_n(entropy.body.begin() + 52, 20, body.second_nonce.begin());
-        std::copy_n(entropy.body.begin() + 72, 12, body.padding.begin());
-        impl_->start =
-            detail::begin_provisioning_profile(challenge,
-                                               entropy.selector,
-                                               hardware,
-                                               body,
-                                               seconds,
-                                               entropy.nonce,
-                                               detail::parameters::selector_source(),
-                                               detail::parameters::request(),
-                                               detail::parameters::end().authentication_key,
-                                               static_cast<std::uint32_t>(platform));
-        impl_->challenge.assign(challenge.begin(), challenge.end());
-    });
+    impl_->initialize(challenge, hardware, seconds, platform, ProfileKind::grandslam, entropy);
 }
 
 ProvisioningSession::ProvisioningSession(ByteView challenge,
@@ -346,58 +330,71 @@ ProvisioningSession::ProvisioningSession(ByteView challenge,
                                          std::uint32_t seconds,
                                          ProfileKind kind,
                                          const ProvisioningEntropy& entropy)
-    : ProvisioningSession(challenge, hardware, seconds, ProfilePlatform::windows, entropy) {
-    if (kind == ProfileKind::grandslam) {
-        return;
-    }
-    if (kind != ProfileKind::store) {
+    : impl_(std::make_unique<Impl>()) {
+    impl_->initialize(challenge, hardware, seconds, ProfilePlatform::windows, kind, entropy);
+}
+
+void ProvisioningSession::Impl::initialize(ByteView input, const HardwareId& hardware,
+    std::uint32_t seconds, ProfilePlatform platform, ProfileKind kind, const ProvisioningEntropy& entropy) {
+    if (kind != ProfileKind::grandslam && kind != ProfileKind::store) {
         throw Error(ErrorCode::invalid_argument, "Unsupported profile kind");
     }
     checked([&] {
-        const auto& parameters = detail::parameters::request();
-        const auto selected = detail::take_provisioning_selector_entropy(entropy.selector);
-        const auto selector = detail::make_provisioning_selector_input(
-            selected.bytes, detail::parameters::selector_source(), parameters.selector.input_mask);
-        detail::ProvisioningBodyEntropy body_entropy{};
-        std::copy_n(entropy.body.begin(), 32, body_entropy.session_random.begin());
-        std::copy_n(entropy.body.begin() + 32, 20, body_entropy.first_nonce.begin());
-        std::copy_n(entropy.body.begin() + 52, 20, body_entropy.second_nonce.begin());
-        std::copy_n(entropy.body.begin() + 72, 12, body_entropy.padding.begin());
-        impl_->start.body = detail::make_provisioning_start_body(
-            selector, hardware, body_entropy, -1, seconds, parameters, 2);
-        const auto& response = parameters.response;
-        const auto fields = detail::read_provisioning_challenge_fields(challenge);
-        const auto material = detail::decode_provisioning_spim_material(fields.encrypted_material,
-                                                                        response.response.spim);
-        const auto key = detail::decode_provisioning_response_key(material, response.response.key);
-        detail::Aes128Cipher aes(key, true);
-        Bytes cipher(144);
-        auto previous = entropy.nonce;
-        for (unsigned offset = 0; offset < 144; offset += 16) {
-            for (unsigned byte = 0; byte < 16; ++byte) {
-                previous[byte] ^= impl_->start.body[offset + byte];
+        detail::ProvisioningBodyEntropy body{};
+        std::copy_n(entropy.body.begin(), 32, body.session_random.begin());
+        std::copy_n(entropy.body.begin() + 32, 20, body.first_nonce.begin());
+        std::copy_n(entropy.body.begin() + 52, 20, body.second_nonce.begin());
+        std::copy_n(entropy.body.begin() + 72, 12, body.padding.begin());
+        if (kind == ProfileKind::grandslam) {
+            start = detail::begin_provisioning_profile(input, entropy.selector, hardware, body,
+                seconds, entropy.nonce, detail::parameters::selector_source(),
+                detail::parameters::request(), detail::parameters::end().authentication_key,
+                static_cast<std::uint32_t>(platform));
+        } else {
+            if (!detail::verify_provisioning_profile_challenge(input, detail::parameters::end().authentication_key)) {
+                throw std::invalid_argument("SPIM challenge framing or authentication is invalid");
             }
-            previous = aes.process(previous);
-            std::copy(previous.begin(), previous.end(), cipher.begin() + offset);
+            const auto& parameters = detail::parameters::request();
+            const auto selected = detail::take_provisioning_selector_entropy(entropy.selector);
+            const auto selector = detail::make_provisioning_selector_input(
+                selected.bytes, detail::parameters::selector_source(), parameters.selector.input_mask);
+            start.body = detail::make_provisioning_start_body(
+                selector, hardware, body, -1, seconds, parameters, 2);
+            const auto& response = parameters.response;
+            const auto fields = detail::read_provisioning_challenge_fields(input);
+            const auto material = detail::decode_provisioning_spim_material(fields.encrypted_material,
+                                                                            response.response.spim);
+            const auto key = detail::decode_provisioning_response_key(material, response.response.key);
+            detail::Aes128Cipher aes(key, true);
+            Bytes cipher(144);
+            auto previous = entropy.nonce;
+            for (unsigned offset = 0; offset < 144; offset += 16) {
+                for (unsigned byte = 0; byte < 16; ++byte) {
+                    previous[byte] ^= start.body[offset + byte];
+                }
+                previous = aes.process(previous);
+                std::copy(previous.begin(), previous.end(), cipher.begin() + offset);
+            }
+            const auto parameter = detail::decrypt_provisioning_digest_parameter(
+                fields.encrypted_digest_parameter, response.digest_key);
+            Bytes signed_data = cipher;
+            signed_data.insert(signed_data.end(), parameter.begin(), parameter.end());
+            signed_data.insert(signed_data.end(),
+                               response.response.hash_suffix.begin(),
+                               response.response.hash_suffix.end());
+            const auto tag = detail::sha256(signed_data);
+            auto& packet = store_packet;
+            packet.resize(260);
+            packet[3] = 4; // Store CPIM format version, separate from an ADI platform ID.
+            std::copy(entropy.nonce.begin(), entropy.nonce.end(), packet.begin() + 4);
+            packet[23] = 144;
+            std::copy(cipher.begin(), cipher.end(), packet.begin() + 24);
+            std::copy(tag.begin(), tag.end(), packet.begin() + 168);
+            std::copy(fields.echoed_server_field.begin(),
+                      fields.echoed_server_field.end(),
+                      packet.begin() + 200);
         }
-        const auto parameter = detail::decrypt_provisioning_digest_parameter(
-            fields.encrypted_digest_parameter, response.digest_key);
-        Bytes signed_data = cipher;
-        signed_data.insert(signed_data.end(), parameter.begin(), parameter.end());
-        signed_data.insert(signed_data.end(),
-                           response.response.hash_suffix.begin(),
-                           response.response.hash_suffix.end());
-        const auto tag = detail::sha256(signed_data);
-        auto& packet = impl_->store_packet;
-        packet.resize(260);
-        packet[3] = 4; // Store CPIM format version, separate from an ADI platform ID.
-        std::copy(entropy.nonce.begin(), entropy.nonce.end(), packet.begin() + 4);
-        packet[23] = 144;
-        std::copy(cipher.begin(), cipher.end(), packet.begin() + 24);
-        std::copy(tag.begin(), tag.end(), packet.begin() + 168);
-        std::copy(fields.echoed_server_field.begin(),
-                  fields.echoed_server_field.end(),
-                  packet.begin() + 200);
+        challenge.assign(input.begin(), input.end());
     });
 }
 

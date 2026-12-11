@@ -167,18 +167,51 @@ public struct StoreRequestResult: Sendable {
 
 public final class StoreClient: Sendable {
     private let runner: StoreRunner
+    private let encryptionKey: Data?
 
-    public init(directory: URL, protocol kind: StoreProtocol = .androidMusic,
+    public init(directory: URL? = nil, initialState: Data? = nil, protocol kind: StoreProtocol? = nil,
+                encryptionKey: Data? = nil,
                 transport: HTTPTransport? = nil, userAgent: String? = nil,
                 clientInfo: String? = nil, headers: [String: String] = [:],
                 clock: @escaping @Sendable () -> Date = { Date() }) async throws {
-        let path = try localPath(directory)
+        guard directory == nil || initialState == nil else {
+            throw AppleAuthError("Restore Store snapshots into memory, without a directory")
+        }
+        if let encryptionKey { try SessionCrypto.validate(encryptionKey) }
+        self.encryptionKey = encryptionKey
+        let path = try directory.map { try localPath($0) }
+        let state = try initialState.map { try SessionCrypto.decode($0, key: encryptionKey) }
         let runner = StoreRunner(transport: transport, clock: clock, release: { aauth_store_client_free($0) })
         self.runner = runner
         try await runner.initialize { bridge, output in
             try withStoreOptions(bridge, userAgent: userAgent, clientInfo: clientInfo, headers: headers) {
-                try checkClient(aauth_store_client_create(path, aauth_store_protocol(rawValue: UInt32(kind.rawValue)), $0, $1, $2, output))
+                options, overrides, headers in
+                if let state {
+                    try state.withUnsafeBytes { bytes in
+                        try checkClient(aauth_store_client_from_state(
+                            bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
+                            options, overrides, headers, output))
+                    }
+                    if let kind {
+                        var selected = AAUTH_STORE_ANDROID_MUSIC
+                        try checkClient(aauth_store_client_protocol(output.pointee, &selected))
+                        guard selected.rawValue == UInt32(kind.rawValue) else {
+                            throw AppleAuthError("Store protocol differs from saved snapshot")
+                        }
+                    }
+                } else {
+                    let paths = try NativeStrings([path])
+                    try checkClient(aauth_store_client_create(paths[0],
+                        aauth_store_protocol(rawValue: UInt32((kind ?? .androidMusic).rawValue)),
+                        options, overrides, headers, output))
+                }
             }
+        }
+    }
+
+    public func serializeState() async throws -> Data {
+        try await runner.perform { handle, _ in
+            try SessionCrypto.encode(clientData { aauth_store_client_state(handle, $0) }, key: self.encryptionKey)
         }
     }
 

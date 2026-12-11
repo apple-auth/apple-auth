@@ -118,6 +118,9 @@ int main(int argc, char** argv) {
         }
         std::cout << "Completed. Private result saved.\n";
         return 0;
+    } catch (const apple_auth::Error& error) {
+        std::cerr << "Error: " << error.what() << '\n';
+        return 1;
     } catch (const std::exception&) {
         std::cerr << "Store operation failed; no automatic relogin or purchase attempted.\n";
         return 1;

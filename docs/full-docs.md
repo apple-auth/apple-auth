@@ -784,7 +784,9 @@ download results return dictionaries with the C++ result fields. Offline helpers
 Pass a shared `Library` instance when combining native handles across standalone
 clients. Session-based download factories reuse the session's library by default.
 All clients accept custom `transport` and header options; the Store client also
-accepts `clock`. `Library().features` reports `store_protocols`, `store_core` and `downloads`.
+accepts `clock`. `Library().features` reports `store_protocols`, `store_core`,
+`store_memory` and `downloads`. Standalone Store clients also support
+[RAM identity/ADI and snapshots in every binding](in-memory-state.md#standalone-store-clients).
 Older native libraries can still serve existing Python APIs; new methods require
 rebuilding the native library.
 
@@ -1434,7 +1436,7 @@ explicit action. Both directory-backed and in-memory devices support these optio
 
 | Constructor | Required inputs | Optional parameters and defaults |
 | --- | --- | --- |
-| `StoreClient` | `directory` | `protocol="android_music"`, `library=None`, `transport=None`, `clock=None`, `user_agent=None`, `client_info=None`, `headers=None` |
+| `StoreClient` | None | `directory=None` selects RAM; `initial_state=None`, `encryption_key=None`, `protocol=None` restores the saved protocol or defaults to Android Music. Existing library/transport/clock/header options still apply. |
 | `TestFlightClient` | `saved_session` JSON bytes, text or dictionary | `library=None`, `transport=None`, `headers=None`, `device_model=None`, `device_name=None` |
 | `AppStoreIosClient` | `context` JSON bytes/text/dictionary or `StoreSession` | `country=None` (required with a Store session), `library=None`, `transport=None`, `headers=None` |
 | `AppStoreMacClient` | `session`, `store_directory`, `country` | `library=None`, `transport=None`, `clock=None`, `user_agent=None`, `client_info=None`, `headers=None` |
@@ -1626,7 +1628,7 @@ returned `DeveloperSession` for storage rather than synthesizing account tokens.
 
 | Type / factory | Required inputs | Optional parameters and defaults |
 | --- | --- | --- |
-| `StoreClient` | `directory: URL` | `protocol: .androidMusic`, `transport: nil`, `userAgent: nil`, `clientInfo: nil`, `headers: [:]`, `clock: { Date() }` |
+| `StoreClient` | None | `directory: nil` selects RAM; `initialState: nil`, `encryptionKey: nil`, `protocol: nil` uses the saved protocol or Android Music. Other transport/header/clock defaults are unchanged. |
 | `TestFlightClient` | `savedSession: Data` | `transport: nil`, `options: TestFlightOptions()` |
 | `TestFlightClient.fromStoreCookies` | Context `Data` | Same TF transport/options. |
 | `TestFlightClient.fromStoreSession` | Store session, `hardware20: Data`, `macHeaders: [String: String]` | Same TF transport/options. |
@@ -1780,7 +1782,7 @@ apple_auth::AccountSession verified_login(apple_auth::Client& client,
 | `Client::login`, `login_android_music_store` | `(email, password, two_factor)`; code callback has no arguments and returns `std::string`. Store method always uses Android Music; `login_store` is its compatibility alias. |
 | PET / Developer | `login_store_with_pet(email, account)`, `developer_session(account)`, `developer_headers(developer)` |
 | Signed client request | `client.store_request(session, HttpRequest{"account-flags", "GET", {}, {}})`; the convenience client uses Android Music. |
-| `StoreClient` | `(directory, options={})` defaults to Android Music; `(directory, protocol, options={})` selects `android_music`, `macos_accounts` or `configurator`. |
+| `StoreClient` | RAM: `(options={})` or `(protocol, options={})`; files: `(directory, options={})` or `(directory, protocol, options={})`. Restore: `(state_bytes, options={}, encryption_key={})`; `serialize_state(encryption_key={})` and `protocol()` export/query it. |
 | Standalone Store login/request | `store.login(email, password, code)`, `store.request(session, request)` |
 | Standalone PET | `store.login_with_pet(email, account, [&device] { return device.headers(); })` on Mac Accounts. |
 | Account/Store plist IO | `AccountSession::from_plist(bytes)`, `AccountSession::load(path)`, `account.save(path)`; equivalent Store methods. |

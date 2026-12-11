@@ -435,6 +435,40 @@ struct StoreClient::Impl {
     std::optional<Profile> profile;
     std::optional<SapSession> sap;
 
+    static std::unique_ptr<Impl> restore(ByteView state, ClientOptions options,
+                                         std::optional<ByteView> key) {
+        Bytes decoded;
+        crypto::WipeOnExit wipe_decoded(decoded);
+        if (key) {
+            decoded = decrypt_session(state, *key);
+            state = decoded;
+        }
+        require(!state.empty() && state.size() <= maximum_state_size, "Invalid Store state size");
+        const auto saved = Json::parse(state.begin(), state.end());
+        require(saved.is_object() && saved.value("kind", "") == "apple-auth-store-state" &&
+                    saved.value("version", 0) == 1 && saved.contains("files") &&
+                    saved.at("files").is_object(), "Invalid Store state format");
+        const auto name = saved.value("protocol", std::string());
+        std::optional<StoreProtocol> protocol;
+        for (auto value : {StoreProtocol::android_music, StoreProtocol::macos_accounts,
+                           StoreProtocol::configurator}) {
+            if (name == protocol_name(value)) protocol = value;
+        }
+        require(protocol.has_value(), "Unknown Store state protocol");
+        const auto& files = saved.at("files");
+        require(files.contains("identity.json") && files.size() <= 2,
+                "Store state is missing its identity");
+        StateStorage storage;
+        for (const auto& [filename, value] : files.items()) {
+            require((filename == "identity.json" || filename == "adi.pb") && value.is_string(),
+                    "Unknown Store state record");
+            const auto data = unbase64(value.get<std::string>());
+            require(data.size() <= 64 * 1024, "Store state record exceeds limit");
+            storage.write(filename, data);
+        }
+        return std::make_unique<Impl>(std::move(storage), std::move(options), *protocol);
+    }
+
     Impl(StateStorage state, ClientOptions config, StoreProtocol selected)
         : storage(std::move(state)), options(std::move(config)), protocol(selected) {
         (void)protocol_name(protocol);
@@ -675,6 +709,33 @@ struct StoreClient::Impl {
         sap = std::move(pending);
     }
 };
+
+StoreClient::StoreClient(ClientOptions options)
+    : StoreClient(StoreProtocol::android_music, std::move(options)) {}
+
+StoreClient::StoreClient(StoreProtocol protocol, ClientOptions options)
+    : StoreClient(StateStorage(), protocol, std::move(options)) {}
+
+StoreClient::StoreClient(ByteView state, ClientOptions options, std::optional<ByteView> key)
+    : impl_(Impl::restore(state, std::move(options), key)) {}
+
+Bytes StoreClient::serialize_state(std::optional<ByteView> key) const {
+    require(bool(impl_), "Store client was moved");
+    Json files = Json::object();
+    for (const auto* name : {"identity.json", "adi.pb"}) {
+        if (impl_->storage.exists(name)) files[name] = base64(impl_->storage.read(name));
+    }
+    auto state = bytes(Json{{"kind", "apple-auth-store-state"}, {"version", 1},
+                            {"protocol", protocol_name(impl_->protocol)}, {"files", files}}.dump());
+    require(state.size() <= maximum_state_size, "Store state exceeds limit");
+    if (key) {
+        crypto::WipeOnExit wipe_state(state);
+        return encrypt_session(state, *key);
+    }
+    return state;
+}
+
+StoreProtocol StoreClient::protocol() const noexcept { return impl_->protocol; }
 
 StoreClient::StoreClient(Path directory, ClientOptions options)
     : StoreClient(std::move(directory), StoreProtocol::android_music, std::move(options)) {}

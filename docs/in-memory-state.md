@@ -156,6 +156,67 @@ size)`. C exports are plaintext; opt into encryption using
 decrypted bytes to create. Free SDK-owned output buffers with
 `aauth_client_buffer_free`.
 
+## Standalone Store clients
+
+`StoreClient` supports RAM identity/provisioning for Android Music, Mac Accounts
+and Configurator. Directory-backed constructors keep their existing behavior.
+Restoring a snapshot always creates a RAM client and uses the saved protocol.
+
+```cpp
+apple_auth::StoreClient store(apple_auth::StoreProtocol::configurator);
+auto state = store.serialize_state();
+apple_auth::StoreClient restored(state);
+// Optional 32-byte key: serialize_state(key), StoreClient(state, options, key).
+```
+
+```python
+from apple_auth import StoreClient
+
+with StoreClient.memory(protocol="configurator") as store:
+    state = store.serialize_state()
+with StoreClient.memory(initial_state=state) as restored:
+    assert restored.protocol == "configurator"
+```
+
+Omitting `directory` also selects RAM: `StoreClient(protocol="configurator")`.
+An optional `encryption_key=key` protects serialized snapshots and decrypts an
+initial snapshot with the same key. An explicit `protocol` must match restored
+state; omitting it reuses the saved protocol, or Android Music for a new client.
+Callbacks, headers and clocks are passed again after restoration.
+
+```swift
+let store = try await StoreClient(protocol: .configurator)
+let state = try await store.serializeState()
+try await store.close()
+let restored = try await StoreClient(initialState: state)
+try await restored.close()
+```
+
+Swift accepts `directory: URL?`, `initialState: Data?` and an optional 32-byte
+`encryptionKey`; the key protects `serializeState()` and opens protected input.
+Supplying both a directory and an initial snapshot is rejected in both bindings.
+
+C uses `aauth_store_client_create(NULL, protocol, options, headers, headers_json,
+&client)` for RAM, `aauth_store_client_state(client, &output)` to export and
+`aauth_store_client_from_state(data, size, options, headers, headers_json, &client)`
+to restore plaintext bytes. `aauth_store_client_protocol(client, &protocol)`
+queries the resolved protocol. Buffers use `aauth_client_buffer_free()`; clients
+use `aauth_store_client_free()`. Existing C session-encryption helpers can wrap
+snapshot bytes. `features["store_memory"]` identifies these APIs.
+
+Store snapshots use a separate `apple-auth-store-state` JSON envelope, version
+`1`, with `protocol` (`android-music`, `macos-accounts`, `configurator`) and base64
+`files`: required `identity.json`, optional `adi.pb`. The input limit is 16 MiB,
+with at most 64 KiB per decoded record. Unknown records, versions and protocols
+are rejected, and GrandSlam device snapshots are not interchangeable with them.
+
+Snapshots retain Store identity and ADI, including from a directory-backed
+client. `StoreSession` account data/cookies remain caller-owned and must be
+serialized separately. Bags, live SAP/HTTP sessions, callbacks and encryption
+keys are not included. Configurator regenerates its SAP session when needed;
+Mac Accounts/Android reuse restored ADI. Construction and export make no HTTP
+requests or state-file writes for RAM clients.
+
 ## Snapshot format and boundaries
 
 Plaintext snapshots are UTF-8 JSON:

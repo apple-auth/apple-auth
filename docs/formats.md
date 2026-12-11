@@ -222,6 +222,21 @@ Implementation: [GrandSlam session exchange](../src/client/authentication.cpp),
 [Python persistence](../python/apple_auth/device.py) and
 [Store session serialization](../src/client/store.cpp).
 
+### Plist integers and allocation
+
+Linux and Windows use libplist 2.3 or newer. Negative plist integers are decoded
+as signed 64-bit JSON values and written with `plist_new_int()`; nonnegative
+values retain their unsigned range through `UINT64_MAX`. This preserves Apple
+error codes such as `-22947` and `-5000` through parsing, comparisons and session
+serialization. macOS/iOS use the CoreFoundation backend, which already decodes
+negative integers as signed values.
+
+Internally, buffers, dictionary keys and iterators allocated by libplist are
+released with `plist_mem_free()` in the allocating library; nodes still use
+`plist_free()`. Applications continue to release SDK output buffers with
+`aauth_client_buffer_free()` and sessions with their matching SDK free function.
+See the [libplist 2.3 API](https://github.com/libimobiledevice/libplist/blob/2.3.0/include/plist/plist.h).
+
 ## SAP request signatures
 
 The Store client establishes a SAP session in memory using a certificate and a

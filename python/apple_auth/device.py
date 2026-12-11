@@ -159,15 +159,16 @@ class Device:
     def store_headers(self) -> dict[str, str]:
         return self._client.store_headers()
 
-    def login_store(self, *, email: str, password: str | None = None,
-                    two_factor: Callable[[], str] | None = None) -> StoreSession:
+    def login_android_music_store(self, *, email: str, password: str | None = None,
+                                  two_factor: Callable[[], str] | None = None) -> StoreSession:
+        """Use Android Music Store auth and save its session, even with a Mac preset."""
         self.provision_store()
         if password is None:
             password = getpass.getpass("Apple ID password: ")
         if two_factor is None:
             two_factor = lambda: input("Apple ID verification code: ").strip()
         try:
-            session = self._client.login_store(email, password, two_factor)
+            session = self._client.login_android_music_store(email, password, two_factor)
             try:
                 self._client.set_session_data(session.serialize(encryption_key=self._encryption_key), kind="store")
                 if self.state is not None:
@@ -183,11 +184,16 @@ class Device:
         finally:
             password = ""
 
+    def login_store(self, *, email: str, password: str | None = None,
+                    two_factor: Callable[[], str] | None = None) -> StoreSession:
+        """Compatibility alias for login_android_music_store()."""
+        return self.login_android_music_store(email=email, password=password, two_factor=two_factor)
+
     def store_request(self, url: str, *, method: str = "GET", body: bytes = b"",
                       headers: dict[str, str] | None = None, session: StoreSession | None = None) -> HttpResponse:
         session = session or self.store_session
         if session is None:
-            raise RuntimeError("No Store session; use login_store() first")
+            raise RuntimeError("No Store session; use login_android_music_store() first")
         response = self._client.store_request(session, HttpRequest(url, method, headers or {}, body))
         if session._path is not None:
             key = session._encryption_key if session._encryption_key is not None else self._encryption_key

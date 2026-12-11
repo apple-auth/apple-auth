@@ -507,8 +507,14 @@ class Client(_NativeClient):
               *, verification: Verification | None = None) -> AccountSession:
         return self._login(email, password, two_factor, store=False, verification=verification)
 
-    def login_store(self, email: str, password: str, two_factor: Callable[[], str] | None = None) -> StoreSession:
+    def login_android_music_store(self, email: str, password: str,
+                                  two_factor: Callable[[], str] | None = None) -> StoreSession:
+        """Use Android Apple Music Store authentication regardless of the device preset."""
         return self._login(email, password, two_factor, store=True)
+
+    def login_store(self, email: str, password: str, two_factor: Callable[[], str] | None = None) -> StoreSession:
+        """Compatibility alias for login_android_music_store()."""
+        return self.login_android_music_store(email, password, two_factor)
 
     def login_store_with_pet(self, email: str, account: AccountSession) -> StoreSession:
         self._prepare()

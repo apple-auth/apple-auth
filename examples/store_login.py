@@ -19,7 +19,7 @@ def main():
             if device.store_session is None:
                 parser.error("No saved Store session in this device directory")
         else:
-            device.login_store(email=options.email or input("Apple ID: ").strip())
+            device.login_android_music_store(email=options.email or input("Apple ID: ").strip())
         response = device.store_request("account-flags")
         print(f"Account check: HTTP {response.status}")
         print(f"Private device state: {device.state}")

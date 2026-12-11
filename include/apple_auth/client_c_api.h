@@ -201,6 +201,11 @@ typedef struct aauth_store_session aauth_store_session;
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_store_provision(aauth_client* client);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_store_headers(aauth_client* client,
                                                                  aauth_client_buffer* output);
+// Android Apple Music Store protocol, independent of the GrandSlam device preset.
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_android_music_store_login(
+    aauth_client* client, const char* email, const char* password,
+    aauth_two_factor_callback callback, void* context, aauth_store_session** output);
+// Compatibility alias for aauth_client_android_music_store_login().
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_store_login(aauth_client* client,
                                                                const char* email,
                                                                const char* password,

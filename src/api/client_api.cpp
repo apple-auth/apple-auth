@@ -502,18 +502,27 @@ aauth_status aauth_client_store_headers(aauth_client* client, aauth_client_buffe
     });
 }
 
+aauth_status aauth_client_android_music_store_login(aauth_client* client,
+                                                    const char* email,
+                                                    const char* password,
+                                                    aauth_two_factor_callback callback,
+                                                    void* context,
+                                                    aauth_store_session** output) {
+    return guard([&] {
+        require(client && email && password && output);
+        auto result = std::make_unique<aauth_store_session>(aauth_store_session{
+            client->value.login_android_music_store(email, password, make_two_factor(callback, context))});
+        *output = result.release();
+    });
+}
+
 aauth_status aauth_client_store_login(aauth_client* client,
                                       const char* email,
                                       const char* password,
                                       aauth_two_factor_callback callback,
                                       void* context,
                                       aauth_store_session** output) {
-    return guard([&] {
-        require(client && email && password && output);
-        auto result = std::make_unique<aauth_store_session>(aauth_store_session{
-            client->value.login_store(email, password, make_two_factor(callback, context))});
-        *output = result.release();
-    });
+    return aauth_client_android_music_store_login(client, email, password, callback, context, output);
 }
 
 void aauth_store_session_free(aauth_store_session* session) {

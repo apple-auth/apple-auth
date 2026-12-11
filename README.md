@@ -128,7 +128,11 @@ and remove dpInfo3 to produce checked `.pkg` files using saved Mac sessions.
 Store protocols and download clients are exposed in C++, C, Python and Swift.
 Use `StoreClient` for explicit Android Music/Configurator protocols and
 `Device.login_store_with_pet()` / Swift `loginStoreWithPET()` for Mac PET login.
-The existing `login_store()` keeps its Android Music default. Download bindings
+Python `Device` / `AsyncDevice` and C++ `Client` expose
+`login_android_music_store()` for Android Music; the existing `login_store()`
+name remains a compatibility alias. C uses `aauth_client_android_music_store_login()`
+with `aauth_client_store_login()` as its alias. The protocol is independent of
+the GrandSlam device preset. Download bindings
 require a native build with `APPLE_AUTH_WITH_DOWNLOADS=ON`.
 [Python, Swift and C workflows](docs/full-docs.md#store-bindings).
 

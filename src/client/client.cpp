@@ -545,10 +545,16 @@ Headers Client::store_headers() {
     return impl_->store_client().headers();
 }
 
+StoreSession Client::login_android_music_store(const std::string& email,
+                                               const std::string& password,
+                                               const TwoFactor& two_factor) {
+    return impl_->store_client().login(email, password, two_factor);
+}
+
 StoreSession Client::login_store(const std::string& email,
                                  const std::string& password,
                                  const TwoFactor& two_factor) {
-    return impl_->store_client().login(email, password, two_factor);
+    return login_android_music_store(email, password, two_factor);
 }
 
 HttpResponse Client::store_request(StoreSession& session, HttpRequest request) {

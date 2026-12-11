@@ -282,11 +282,17 @@ class AsyncDevice:
     async def load_store_session(self) -> StoreSession | None:
         return await self._call(lambda device: device.store_session)
 
+    async def login_android_music_store(self, *, email: str, password: str | None = None,
+                                        two_factor: Callable[[], str | Awaitable[str]] | None = None) -> StoreSession:
+        """Use Android Music Store auth and save its session, even with a Mac preset."""
+        operation = _Operation(self)
+        return await self._call(lambda device: device.login_android_music_store(email=email, password=password,
+            two_factor=lambda: operation.verification_code(two_factor, self._loop)), operation)
+
     async def login_store(self, *, email: str, password: str | None = None,
                           two_factor: Callable[[], str | Awaitable[str]] | None = None) -> StoreSession:
-        operation = _Operation(self)
-        return await self._call(lambda device: device.login_store(email=email, password=password,
-            two_factor=lambda: operation.verification_code(two_factor, self._loop)), operation)
+        """Compatibility alias for login_android_music_store()."""
+        return await self.login_android_music_store(email=email, password=password, two_factor=two_factor)
 
     async def store_request(self, url: str, *, method: str = "GET", body: bytes = b"",
                             headers: dict[str, str] | None = None, session: StoreSession | None = None) -> HttpResponse:

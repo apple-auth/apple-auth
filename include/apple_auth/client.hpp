@@ -254,6 +254,11 @@ class Client {
     APPLE_AUTH_CLIENT_EXPORT Headers developer_headers(const DeveloperSession& session);
     APPLE_AUTH_CLIENT_EXPORT void provision_store();
     APPLE_AUTH_CLIENT_EXPORT Headers store_headers();
+    // Android Apple Music Store protocol, independent of the GrandSlam device preset.
+    APPLE_AUTH_CLIENT_EXPORT StoreSession login_android_music_store(const std::string& email,
+                                                                  const std::string& password,
+                                                                  const TwoFactor& two_factor);
+    // Compatibility alias for login_android_music_store().
     APPLE_AUTH_CLIENT_EXPORT StoreSession login_store(const std::string& email,
                                                       const std::string& password,
                                                       const TwoFactor& two_factor);

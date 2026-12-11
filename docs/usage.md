@@ -183,7 +183,7 @@ require an external downloader for file transfers.
 | Reopen saved settings | `Device.open(state)` |
 | Provision / anisette | `provision()`, `headers()` |
 | GrandSlam login / saved session | `login(email=..., password=None, two_factor=None, verification=None)`, `session` |
-| Store login / saved session | `login_store(...)`, `store_session` |
+| Android Music Store login / saved session | `login_android_music_store(...)` (`login_store` alias), `store_session` |
 | Signed Store request | `store_request(url_or_bag_key, method="GET", body=b"", headers=None)` |
 
 `Device.mac()` accepts `model`, `macos`, `build` and `serial_number`. Any version
@@ -319,14 +319,19 @@ Store sessions use a separate login flow:
 from apple_auth import Device
 
 with Device.android("music-device") as device:
-    session = device.login_store(email="name@icloud.com")
+    session = device.login_android_music_store(email="name@icloud.com")
     response = device.store_request("account-flags")
     print(response.status)
 ```
 
 Store requests refresh anisette/SAP signatures and persist cookies. Responses
 contain `status`, `body` and repeated `headers` pairs.
-`login_store()` keeps its Android Music protocol. Mac PET login, explicit
+`login_android_music_store()` explicitly selects Android Music, even with
+`Device.mac()`. The old `login_store()` name remains a compatible alias with the
+same arguments, callbacks and saved session. `AsyncDevice` and lower-level
+Python `Client` provide both names too. C++ uses `Client::login_android_music_store()`;
+C uses `aauth_client_android_music_store_login()` (the old
+`aauth_client_store_login()` remains an alias). Mac PET login, explicit
 Configurator/Android `StoreClient` instances, context exports and optional
 TestFlight/App Store clients are described in [the binding guide](full-docs.md#store-bindings).
 
@@ -375,7 +380,7 @@ GrandSlam `login()` uses profile `-2` and a version-5 OTP envelope whose trailer
 contains the ADI platform ID from the table above. Authentication and 2FA
 endpoints are resolved from Apple's lookup for the selected device preset.
 
-Apple Music Store `login_store()` uses a separate profile (`-1`), provisioning
+Apple Music Store `login_android_music_store()` (`login_store` alias) uses a separate profile (`-1`), provisioning
 endpoint and SAP flow. Its CPIM and OTP format version is `4`; the Store OTP has
 no GrandSlam platform trailer. OTP format versions and ADI platform IDs are
 separate protocol fields.

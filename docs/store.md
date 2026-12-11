@@ -8,6 +8,7 @@ curl/Schannel.
 
 | Path | Public API |
 | --- | --- |
+| Android Apple Music Store password/2FA | `Client::login_android_music_store()`; legacy `login_store()` alias |
 | Mac GrandSlam → PET | `Client` with `DevicePlatform::mac`, then `login()` |
 | Saved PET → Mac SAP1 → Store session | `Client::login_store_with_pet()` |
 | Configurator password → Mac SAP1 → 2FA → iOS Store session | `StoreClient` with `StoreProtocol::configurator`, then `login()` |
@@ -20,8 +21,12 @@ curl/Schannel.
 Store authentication and the Store CLI are built with the regular client.
 TestFlight and ordinary App Store catalog/download APIs additionally require
 `APPLE_AUTH_WITH_DOWNLOADS=ON`. C, Python and Swift expose the same Store
-protocols and optional download clients. The original `Client::login_store()`
-and Python `Device.login_store()` keep their Android Music behavior;
+protocols and optional download clients. Use `Client::login_android_music_store()`
+in C++, `Device.login_android_music_store()` / `AsyncDevice.login_android_music_store()`
+or native `Client.login_android_music_store()` in Python, and
+`aauth_client_android_music_store_login()` in C. These always select Android Music,
+including with a Mac GrandSlam preset. The original `login_store()` methods and
+C `aauth_client_store_login()` remain compatibility aliases;
 select Configurator with `StoreClient`, or use `login_store_with_pet()` for Mac.
 See [binding examples and ownership rules](full-docs.md#store-bindings).
 
@@ -61,8 +66,9 @@ Store anisette and GrandSlam device headers are generated separately.
 
 The lower-level equivalent is `StoreClient(directory, StoreProtocol::macos_accounts,
 options).login_with_pet(email, account, fresh_device_headers_callback)`.
-The original `StoreClient(directory, options)` and `Client::login_store()` retain
-their Android Apple Music protocol.
+The default `StoreClient(directory, options)` and
+`Client::login_android_music_store()` (`login_store()` alias) use the Android
+Apple Music protocol.
 
 ## Configurator → iOS cookies → ordinary App Store
 

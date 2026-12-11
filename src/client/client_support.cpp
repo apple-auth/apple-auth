@@ -218,15 +218,15 @@ Json plist_json(plist_t node, unsigned depth) {
         Json out = Json::object();
         plist_dict_iter it = nullptr;
         plist_dict_new_iter(node, &it);
-        const std::unique_ptr<void, decltype(&free)> iterator(it, free);
+        const std::unique_ptr<void, decltype(&plist_mem_free)> iterator(it, plist_mem_free);
         for (;;) {
             char* key = nullptr;
             plist_t child = nullptr;
             plist_dict_next_item(node, it, &key, &child);
+            std::unique_ptr<char, decltype(&plist_mem_free)> owned(key, plist_mem_free);
             if (!child) {
                 break;
             }
-            std::unique_ptr<char, decltype(&free)> owned(key, free);
             out[key] = plist_json(child, depth + 1);
         }
         return out;
@@ -242,15 +242,19 @@ Json plist_json(plist_t node, unsigned depth) {
         char* p = nullptr;
         std::uint64_t n = 0;
         plist_get_data_val(node, &p, &n);
-        std::unique_ptr<char, decltype(&free)> owned(p, free);
+        std::unique_ptr<char, decltype(&plist_mem_free)> owned(p, plist_mem_free);
         require(p != nullptr || n == 0, "Invalid plist data field");
         return Json::binary(n == 0 ? Bytes{} : Bytes(p, p + n));
     }
     case PLIST_STRING:
     case PLIST_KEY: {
         char* p = nullptr;
-        plist_get_string_val(node, &p);
-        std::unique_ptr<char, decltype(&free)> owned(p, free);
+        if (plist_get_node_type(node) == PLIST_KEY) {
+            plist_get_key_val(node, &p);
+        } else {
+            plist_get_string_val(node, &p);
+        }
+        std::unique_ptr<char, decltype(&plist_mem_free)> owned(p, plist_mem_free);
         return p ? Json(p) : Json("");
     }
     case PLIST_BOOLEAN: {
@@ -258,7 +262,13 @@ Json plist_json(plist_t node, unsigned depth) {
         plist_get_bool_val(node, &b);
         return b != 0;
     }
-    case PLIST_UINT: {
+    case PLIST_INT: {
+        // PLIST_INT can hold negative int64 values and the full uint64 range.
+        if (plist_int_val_is_negative(node)) {
+            std::int64_t n = 0;
+            plist_get_int_val(node, &n);
+            return n;
+        }
         std::uint64_t n = 0;
         plist_get_uint_val(node, &n);
         return n;
@@ -319,8 +329,11 @@ plist_t json_plist(const Json& v) {
     if (v.is_boolean()) {
         return plist_new_bool(v.get<bool>() ? 1 : 0);
     }
-    if (v.is_number_integer()) {
+    if (v.is_number_unsigned()) {
         return plist_new_uint(v.get<std::uint64_t>());
+    }
+    if (v.is_number_integer()) {
+        return plist_new_int(v.get<std::int64_t>());
     }
     if (v.is_number_float()) {
         return plist_new_real(v.get<double>());
@@ -336,8 +349,8 @@ Json parse_plist(View input) {
     plist_format_t format{};
     const auto result = plist_from_memory(
         reinterpret_cast<const char*>(input.data()), std::uint32_t(input.size()), &node, &format);
-    require(result == PLIST_ERR_SUCCESS && node, "Invalid plist");
     std::unique_ptr<void, decltype(&plist_free)> owned(node, plist_free);
+    require(result == PLIST_ERR_SUCCESS && node, "Invalid plist");
     return plist_json(node, 0);
 }
 
@@ -345,9 +358,9 @@ Bytes encode_plist(const Json& value) {
     std::unique_ptr<void, decltype(&plist_free)> node(json_plist(value), plist_free);
     char* p = nullptr;
     std::uint32_t size = 0;
-    plist_to_xml(node.get(), &p, &size);
-    std::unique_ptr<char, decltype(&free)> owned(p, free);
-    require(p, "Cannot encode plist");
+    const auto result = plist_to_xml(node.get(), &p, &size);
+    std::unique_ptr<char, decltype(&plist_mem_free)> owned(p, plist_mem_free);
+    require(result == PLIST_ERR_SUCCESS && p, "Cannot encode plist");
     return Bytes(p, p + size);
 }
 

@@ -40,9 +40,12 @@ native signatures; the focused guides linked below cover protocol internals.
 | macOS App Store catalog, metadata, asset and checked `.pkg` | Optional | Optional | Optional | Optional | `apple-auth-appstore --mac` |
 
 The optional rows require `APPLE_AUTH_WITH_DOWNLOADS=ON`, which enables all three download clients. They are part of `apple_auth::client`,
-not separate CMake targets. Python and C `login_store` use Android Apple Music
-even when the device's GrandSlam preset is Mac. Use the explicit Store clients
-or Mac PET entry point for the other protocols. All language bindings use the
+not separate CMake targets. Python `login_android_music_store()`, C++
+`Client::login_android_music_store()` and C
+`aauth_client_android_music_store_login()` explicitly select Android Apple Music,
+even when the device's GrandSlam preset is Mac. The old `login_store()` /
+`aauth_client_store_login()` names remain compatibility aliases. Use the explicit
+Store clients or Mac PET entry point for the other protocols. All language bindings use the
 same native checks and build-time feature gate.
 
 App downloads preserve FairPlay content encryption. The SDK does not install or
@@ -439,7 +442,7 @@ account and the Store response.
 from apple_auth import Device
 
 with Device.android("music-device") as device:
-    store = device.login_store(email="name@example.invalid")
+    store = device.login_android_music_store(email="name@example.invalid")
     response = device.store_request("account-flags")
     print(response.status)
 ```
@@ -447,9 +450,18 @@ with Device.android("music-device") as device:
 This uses separate Store ADI state and SAP signatures. The high-level Python
 wrapper saves `store-account-session.plist` and persists updated cookies after
 requests. `store_session` / `AsyncDevice.load_store_session()` load saved state.
-The C++ equivalents are `Client::login_store()` and `store_request()`, or
+The C++ equivalents are `Client::login_android_music_store()` and `store_request()`, or
 `StoreClient` with `StoreProtocol::android_music` (the default). This API sends
 signed Store requests; it does not provide Apple Music media downloading.
+
+`Device`, `AsyncDevice` and the lower-level Python `Client` expose
+`login_android_music_store()` with the same arguments as their original
+`login_store()` methods. The old names forward to the explicit methods and keep
+the same return values, verification callbacks and session persistence. Selecting
+`Device.mac()` changes the GrandSlam profile; it does not select Mac Store login.
+Use `login_store_with_pet()` for Mac Accounts, or a standalone `StoreClient` with
+`protocol="configurator"` for Configurator. The Python explicit name also works
+with older native libraries through the existing C entry point.
 
 ### Mac Store login
 
@@ -724,8 +736,9 @@ with Device.open("mac-device") as device:
 
 `Device.login_store_with_pet()` uses a supplied account or the saved `session`;
 it never performs account login itself. The returned Store session is caller-owned
-and is saved/closed explicitly. Existing `Device.login_store()` still automatically
-persists its Android Music session. Use standalone `StoreClient.request()` for
+and is saved/closed explicitly. `Device.login_android_music_store()` and its
+`login_store()` compatibility alias automatically persist their Android Music
+session. Use standalone `StoreClient.request()` for
 signed requests in an explicitly selected protocol; save the updated session
 afterwards. `Device.store_request()` remains the Android Music convenience API.
 
@@ -841,6 +854,9 @@ they can leave completed outputs or intermediate artifacts.
 
 `client_c_api.h` provides opaque Store/TF/iOS/Mac client handles, a
 `aauth_store_protocol` enum and feature flags from `aauth_client_features()`.
+`aauth_client_android_music_store_login()` selects Android Music for any device
+preset; `aauth_client_store_login()` remains its compatibility alias with the
+same parameters and ownership rules.
 Create a standalone Store client with `aauth_store_client_create()` or use
 `aauth_client_store_login_with_pet()` with an existing Mac account/client.
 `aauth_store_session_ios_context()` and `aauth_store_session_testflight_context()`
@@ -917,6 +933,14 @@ cookies. Exporting a context does not validate it with the server.
 
 See [state and protocol formats](formats.md) for ADI binary layouts, OTP
 envelopes, account plist fields and SAP signature framing.
+
+On Linux/Windows, plist integer conversion preserves negative `int64_t` values
+and nonnegative values through `UINT64_MAX`. Apple error codes such as `-22947`
+and `-5000` therefore keep their sign in comparisons and saved sessions, matching
+the signed decoding already used on macOS/iOS. The libplist backend releases its
+allocated buffers/keys/iterators with `plist_mem_free()` and nodes with
+`plist_free()`. C applications still release SDK buffers with
+`aauth_client_buffer_free()`; libplist allocations do not cross the public API.
 
 ## Headers, transports and concurrency
 
@@ -1190,7 +1214,8 @@ async def configured_async_device():
 | Method / factory | Parameters and defaults | Example |
 | --- | --- | --- |
 | `Device.login` | Required keyword `email`; `password=None`, `two_factor=None`, `verification=None`. Missing password/code/phone selectors prompt locally. | `device.login(email=email, password=password, verification=Verification(method="sms"))` |
-| `Device.login_store` | Required keyword `email`; `password=None`, `two_factor=None` prompt locally. | `device.login_store(email=email, password=password, two_factor=request_code)` |
+| `Device.login_android_music_store` | Required keyword `email`; `password=None`, `two_factor=None` prompt locally. Always Android Music, including on Mac presets. | `device.login_android_music_store(email=email, password=password, two_factor=request_code)` |
+| `Device.login_store` | Compatibility alias for `login_android_music_store`, with the same parameters and persistence. | `device.login_store(email=email, password=password, two_factor=request_code)` |
 | `Device.login_store_with_pet` | Required `email`; `account=None` uses saved `device.session`. | `device.login_store_with_pet(email=email, account=account)` |
 | `Device.developer_session` | `account=None` uses saved account. | `device.developer_session(account=account)` |
 | `Device.developer_headers` | Required Developer session dictionary. | `device.developer_headers(session=developer)` |
@@ -1659,7 +1684,7 @@ apple_auth::AccountSession verified_login(apple_auth::Client& client,
 | `Client` | `Client(options={})` for RAM; `Client(directory, options={})` for files; `Client(state_bytes, options={}, encryption_key={})` restores into RAM. |
 | Client snapshot | `serialize_state(encryption_key={})`; keys are optional 32-byte `ByteView` values. |
 | Client session slots | `session_data(kind=SessionKind::account)`; `set_session_data(bytes, kind=SessionKind::account)`; alternate kind `SessionKind::store`. |
-| `Client::login`, `login_store` | `(email, password, two_factor)`; code callback has no arguments and returns `std::string`. |
+| `Client::login`, `login_android_music_store` | `(email, password, two_factor)`; code callback has no arguments and returns `std::string`. Store method always uses Android Music; `login_store` is its compatibility alias. |
 | PET / Developer | `login_store_with_pet(email, account)`, `developer_session(account)`, `developer_headers(developer)` |
 | Signed client request | `client.store_request(session, HttpRequest{"account-flags", "GET", {}, {}})`; the convenience client uses Android Music. |
 | `StoreClient` | `(directory, options={})` defaults to Android Music; `(directory, protocol, options={})` selects `android_music`, `macos_accounts` or `configurator`. |
@@ -1843,7 +1868,7 @@ are outputs for initially `NULL` opaque pointers. Inputs named `session`,
 | Account login | `aauth_client_login(client, email, password, &verification, &account)`; `NULL` verification uses defaults without a code callback. |
 | Existing account | `aauth_account_session_from_plist(data, size, &account)`; `aauth_account_session_save(account, path)`; `aauth_account_session_plist(account, &output)` |
 | Developer exchange/headers | `aauth_client_developer_session(client, account, &output)`; `aauth_client_developer_headers(client, account_id, token, expires_at_ms, &output)`; expiry is Unix milliseconds, `0` if absent. |
-| Music Store conveniences | `aauth_client_store_login(client, email, password, request_code, context, &session)`; `aauth_client_store_request(client, session, &request, &output)` |
+| Music Store conveniences | `aauth_client_android_music_store_login(client, email, password, request_code, context, &session)`; old `aauth_client_store_login` is an alias. Signed requests: `aauth_client_store_request(client, session, &request, &output)`. |
 | Standalone Store creation | `aauth_store_client_create(directory, AAUTH_STORE_CONFIGURATOR, &options, &overrides, headers_json, &store)` |
 | Standalone Store operations | `aauth_store_client_provision(store)`; `aauth_store_client_headers(store, &output)`; `aauth_store_client_login(store, email, password, request_code, context, &session)`; `aauth_store_client_request(store, session, &request, &output)` |
 | Mac PET | `aauth_client_store_login_with_pet(device, email, account, &session)`; lower-level `aauth_store_client_login_with_pet(store, email, account, device, &session)` |

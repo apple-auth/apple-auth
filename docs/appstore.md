@@ -72,9 +72,10 @@ hardware6 kbSync. The client checks the returned account, app, bundle, version
 and platform before fetching a CDN URL. The CDN receives no Store headers.
 Size and MD5 are checked against Store metadata; every IPA member is read for
 CRC validation, and the main Info.plist must declare iPhoneOS. Existing outputs
-are rejected. Apple-provided SINF records are inserted by default, using the
+are rejected. `download()` preserves FairPlay encryption. Apple-provided SINF
+records are inserted by default, using the
 package manifest or the main executable's `.sinf` path for a single record
-without a manifest. The resulting IPA remains FairPlay encrypted.
+without a manifest.
 
 The download metadata, SINF/receipt material and original encrypted IPA remain
 in a private directory next to the output. Set Python `download(...,
@@ -85,16 +86,48 @@ validated CDN bytes instead. The C function is
 `0` skip). Missing SINF records are a no-op; malformed supplied records or unsafe
 manifest paths fail without publishing output. `bytes` reports CDN bytes;
 `sha256` and `members` describe the resulting IPA.
-The client does not decrypt FairPlay, install or run the app. Some Store metadata contains account
-identifiers and signed URLs; keep it private.
+Some Store metadata contains account identifiers and signed URLs; keep it private.
 
-For content decryption, use
-[fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) with a
-`credential.bin` matching the SINF's **`user` + `key`** selectors. A credential
-retrieved for a TestFlight license can differ from the App Store credential even
-for the same Apple ID. Use the target App Store IPA/SINF when retrieving it;
-see the full guide for selector-based retrieval and cross-app reuse.
-See the [decryption example](full-docs.md#decrypting-downloaded-ipas).
+### FairPlay authorization and decryption
+
+`authorize_fairplay()` requires a Mac Accounts `StoreClient` and its matching
+`StoreSession`. It creates one fresh transaction-2 kbSync pair, sends that exact
+packet to `/commerce/machine/authorize`, authenticates the returned keybag and
+imports all type-110 model keys into a `FairPlayAccount`. Saved kbSync blobs,
+saved keybags and manual `add_model_key()` calls are not part of this workflow.
+
+```python
+with mac_store.authorize_fairplay(mac_session) as account:
+    account.save("account.fpbag", encryption_key=storage_key)  # optional reuse across runs
+    with AppStoreIosClient(configurator_session, "pl", library=library) as ios:
+        result = ios.download_decrypted(899247664, "TestFlight-decrypted.ipa", account)
+```
+
+`FairPlayAccount` supports binary `.fpbag` persistence (`AAUTHFP\x01`) through
+`save()`/`load()` and `serialize()`/`deserialize()` with the same optional 32-byte
+AES-256-GCM `encryption_key` used for sessions, avoiding repeated
+`/commerce/machine/authorize` calls. Treat `.fpbag` files and raw model keys as
+secrets.
+
+For low-level SINF and offline IPA operations, `FairPlayAccount` exposes
+`content_key(sinf)`, `extract_recipe(sinf)` and `synthesize_sinf(...)` across C++,
+Python and Swift, alongside `decrypt_fairplay_ipa()`, `rebind_fairplay_ipa()` and
+`verify_fairplay_signature_preservation()` (under `StoreSupport` in Swift).
+
+The account/device enrollment is shared by App Store and TestFlight licenses,
+but it does not imply a shared content key: every target SINF is opened separately
+and yields its own 16-byte content key. `TestFlightClient.download_decrypted()`
+accepts the same `FairPlayAccount`. Swift exposes the same ownership model through
+`authorizeFairPlay`, `downloadDecrypted`, `setFairPlayAccount` and `downloadSigned`.
+
+For signed redistribution, first call `set_fairplay_account(source_account)` on
+the App Store client, then pass a separately authorized account to
+`download_signed(app_id, destination, target_account)`. This downloads with the
+source Store session and rebinds every SINF to the target account. The SDK verifies
+that encrypted executable members and their embedded Apple code-signature blobs
+remain byte-identical. See the [complete examples](full-docs.md#decrypting-downloaded-ipas).
+
+The client does not install or run apps.
 
 The catalog/download client does not log in, obtain PET, request 2FA or acquire
 licenses automatically. If an app has no license, or cookies are rejected, it

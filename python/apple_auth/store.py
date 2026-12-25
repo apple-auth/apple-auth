@@ -90,6 +90,174 @@ class _StoreOwner(_NativeClient):
             raise
 
 
+def _u32(value, name):
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**32:
+        raise ValueError(f"{name} must be an unsigned 32-bit integer")
+    return value
+
+
+class FairPlayAccount(_NativeClient):
+    """Hardware-bound FairPlay enrollment imported from machine authorization."""
+    _free_name = "aauth_fairplay_account_free"
+
+    def __init__(self, library, handle):
+        self._init_callbacks(library)
+        self._handle = handle
+        self._options = None
+
+    @classmethod
+    def create(cls, dsid, user, *, library=None):
+        dsid = _app_id(dsid)
+        user = _u32(user, "user")
+        library = library if isinstance(library, Library) else Library(library)
+        handle = c.c_void_p()
+        try:
+            library._check(library._function("aauth_fairplay_account_create")(
+                dsid, user, c.byref(handle)))
+            return cls(library, handle)
+        except BaseException:
+            if handle:
+                library._native.aauth_fairplay_account_free(handle)
+            raise
+
+    @classmethod
+    def from_keybag(cls, dsid, keybag, logical52, hardware6, *, library=None):
+        if isinstance(dsid, bool) or not isinstance(dsid, int) or not 0 < dsid < 2**64:
+            raise ValueError("dsid must be a positive unsigned 64-bit integer")
+        library = library if isinstance(library, Library) else Library(library)
+        bag, bag_size = _data(keybag)
+        logical, logical_size = _data(logical52)
+        hardware, hardware_size = _data(hardware6)
+        handle = c.c_void_p()
+        try:
+            library._check(library._function("aauth_fairplay_account_from_keybag")(
+                dsid, bag, bag_size, logical, logical_size, hardware, hardware_size,
+                c.byref(handle)))
+            return cls(library, handle)
+        except BaseException:
+            if handle:
+                library._native.aauth_fairplay_account_free(handle)
+            raise
+
+    @classmethod
+    def deserialize(cls, data, *, encryption_key=None, library=None):
+        from .crypto import _decode, _library
+        lib = _library(library)
+        raw, size = _data(_decode(data, encryption_key, lib))
+        handle = c.c_void_p()
+        try:
+            lib._check(lib._function("aauth_fairplay_account_deserialize")(
+                raw, size, c.byref(handle)))
+            return cls(lib, handle)
+        except BaseException:
+            if handle:
+                lib._native.aauth_fairplay_account_free(handle)
+            raise
+        finally:
+            c.memset(raw, 0, size)
+
+    @classmethod
+    def load(cls, filename, *, encryption_key=None, library=None):
+        from .crypto import _library, _read
+        lib = _library(library)
+        if encryption_key is not None:
+            return cls.deserialize(_read(filename), encryption_key=encryption_key, library=lib)
+        handle = c.c_void_p()
+        try:
+            lib._check(lib._function("aauth_fairplay_account_load")(_path(filename), c.byref(handle)))
+            return cls(lib, handle)
+        except BaseException:
+            if handle:
+                lib._native.aauth_fairplay_account_free(handle)
+            raise
+
+    def serialize(self, *, encryption_key=None) -> bytes:
+        from .crypto import _encode
+        self._prepare()
+        raw = self._library._buffer(
+            self._library._function("aauth_fairplay_account_serialize"), self._handle,
+            check=self._check)
+        return _encode(raw, encryption_key, self._library)
+
+    def save(self, filename, *, encryption_key=None) -> Path:
+        self._prepare()
+        if encryption_key is not None:
+            from .crypto import _save
+            raw = self._library._buffer(
+                self._library._function("aauth_fairplay_account_serialize"), self._handle,
+                check=self._check)
+            return _save(filename, raw, encryption_key, self._library)
+        self._check(self._library._function("aauth_fairplay_account_save")(
+            self._handle, _path(filename)))
+        return Path(filename).expanduser().resolve()
+
+    def add_model_key(self, key_id, key, *, preferred=False):
+        self._prepare()
+        key_id = _u32(key_id, "key_id")
+        raw, size = _data(key)
+        try:
+            self._check(self._library._function("aauth_fairplay_account_add_model_key")(
+                self._handle, key_id, raw, size, 1 if preferred else 0))
+        finally:
+            c.memset(raw, 0, size)
+
+    def set_preferred_key(self, key_id):
+        self._prepare()
+        self._check(self._library._function("aauth_fairplay_account_set_preferred_key")(
+            self._handle, _u32(key_id, "key_id")))
+
+    def info(self):
+        self._prepare()
+        return json.loads(self._library._buffer(
+            self._library._function("aauth_fairplay_account_info"), self._handle,
+            check=self._check))
+
+    def content_key(self, sinf) -> bytes:
+        self._prepare()
+        raw, size = _data(sinf)
+        return self._library._buffer(
+            self._library._function("aauth_fairplay_account_content_key"),
+            self._handle, raw, size, check=self._check)
+
+    def extract_recipe(self, sinf) -> dict:
+        self._prepare()
+        raw, size = _data(sinf)
+        data = json.loads(self._library._buffer(
+            self._library._function("aauth_fairplay_account_extract_recipe"),
+            self._handle, raw, size, check=self._check))
+        return {
+            "content_key": base64.b64decode(data["content_key"]),
+            "inner_iv": base64.b64decode(data["inner_iv"]),
+            "rights": base64.b64decode(data["rights"]),
+        }
+
+    def synthesize_sinf(self, recipe, *, inner_iv=None, rights=None,
+                        target_dsid=0, key_id=0, owner_name="apple-auth") -> bytes:
+        self._prepare()
+        if isinstance(recipe, dict):
+            content_key = recipe["content_key"]
+            inner_iv = recipe["inner_iv"] if inner_iv is None else inner_iv
+            rights = recipe["rights"] if rights is None else rights
+        else:
+            content_key = recipe
+        if inner_iv is None or rights is None:
+            raise ValueError("inner_iv and rights are required when recipe is raw content_key bytes")
+        if target_dsid != 0:
+            target_dsid = _app_id(target_dsid)
+        key_id = _u32(key_id, "key_id")
+        key_raw, key_size = _data(content_key)
+        iv_raw, iv_size = _data(inner_iv)
+        rights_raw, rights_size = _data(rights)
+        try:
+            return self._library._buffer(
+                self._library._function("aauth_fairplay_account_synthesize_sinf"),
+                self._handle, key_raw, key_size, iv_raw, iv_size, rights_raw, rights_size,
+                target_dsid, key_id, _utf8(owner_name, "owner_name"), check=self._check)
+        finally:
+            c.memset(key_raw, 0, key_size)
+            c.memset(iv_raw, 0, iv_size)
+
+
 class StoreClient(_StoreOwner):
     """Standalone Store identity; protocol defaults to Android Music for compatibility."""
     _free_name = "aauth_store_client_free"
@@ -203,6 +371,23 @@ class StoreClient(_StoreOwner):
         return HttpResponse(value["status"], base64.b64decode(value["body"], validate=True),
                             tuple(tuple(pair) for pair in value["headers"]))
 
+    def authorize_fairplay(self, session, *, machine_name="Mac"):
+        """Run fresh machine authorization and return an imported FairPlay account."""
+        self._prepare()
+        session._require_open()
+        if session._library is not self._library:
+            raise ValueError("Store session and client must use the same Library")
+        handle = c.c_void_p()
+        try:
+            self._check(self._library._function("aauth_store_client_authorize_fairplay")(
+                self._handle, session._handle, _utf8(machine_name, "Machine name"),
+                c.byref(handle)))
+            return FairPlayAccount(self._library, handle)
+        except BaseException:
+            if handle:
+                self._library._native.aauth_fairplay_account_free(handle)
+            raise
+
 
 class TestFlightClient(_StoreOwner):
     _free_name = "aauth_testflight_client_free"
@@ -264,6 +449,16 @@ class TestFlightClient(_StoreOwner):
         return json.loads(self._bytes("aauth_testflight_client_download_ipa", _utf8(bundle, "Bundle ID"),
                                      _path(destination), int(include_sinf)))
 
+    def download_decrypted(self, bundle, destination, account):
+        if not isinstance(account, FairPlayAccount):
+            raise TypeError("account must be a FairPlayAccount")
+        account._prepare()
+        if account._library is not self._library:
+            raise ValueError("FairPlay account and client must use the same Library")
+        return json.loads(self._bytes("aauth_testflight_client_download_decrypted",
+                                     _utf8(bundle, "Bundle ID"), _path(destination),
+                                     account._handle))
+
 
 class AppStoreIosClient(_StoreOwner):
     _free_name = "aauth_appstore_ios_client_free"
@@ -300,6 +495,35 @@ class AppStoreIosClient(_StoreOwner):
             raise TypeError("include_sinf must be a bool")
         return json.loads(self._bytes("aauth_appstore_ios_client_download_ipa", _app_id(app_id),
                                      _path(destination), int(include_sinf)))
+
+    def set_fairplay_account(self, account):
+        if not isinstance(account, FairPlayAccount):
+            raise TypeError("account must be a FairPlayAccount")
+        account._prepare()
+        if account._library is not self._library:
+            raise ValueError("FairPlay account and client must use the same Library")
+        self._prepare()
+        self._check(self._library._function("aauth_appstore_ios_client_set_fairplay_account")(
+            self._handle, account._handle))
+
+    def download_decrypted(self, app_id, destination, account):
+        if not isinstance(account, FairPlayAccount):
+            raise TypeError("account must be a FairPlayAccount")
+        account._prepare()
+        if account._library is not self._library:
+            raise ValueError("FairPlay account and client must use the same Library")
+        return json.loads(self._bytes("aauth_appstore_ios_client_download_decrypted",
+                                     _app_id(app_id), _path(destination), account._handle))
+
+    def download_signed(self, app_id, destination, target_account):
+        if not isinstance(target_account, FairPlayAccount):
+            raise TypeError("target_account must be a FairPlayAccount")
+        target_account._prepare()
+        if target_account._library is not self._library:
+            raise ValueError("FairPlay account and client must use the same Library")
+        return json.loads(self._bytes("aauth_appstore_ios_client_download_signed",
+                                     _app_id(app_id), _path(destination),
+                                     target_account._handle))
 
 
 class AppStoreMacClient(_StoreOwner):
@@ -395,3 +619,35 @@ def normalize_testflight_ipa(source, destination, expected_bundle="", *, library
     library = library if isinstance(library, Library) else Library(library)
     return json.loads(library._buffer(library._function("aauth_normalize_testflight_ipa"),
         _path(source), _path(destination), _utf8(expected_bundle, "Bundle ID")))
+
+
+def decrypt_fairplay_ipa(source, destination, account, *, fallback_sinf=b"", library=None):
+    if not isinstance(account, FairPlayAccount):
+        raise TypeError("account must be a FairPlayAccount")
+    account._prepare()
+    lib = library if isinstance(library, Library) else (Library(library) if library is not None else account._library)
+    if account._library is not lib:
+        raise ValueError("FairPlay account and operation must use the same Library")
+    sinf_raw, sinf_size = _data(fallback_sinf) if fallback_sinf else (None, 0)
+    return json.loads(lib._buffer(lib._function("aauth_fairplay_decrypt_ipa"),
+        _path(source), _path(destination), account._handle, sinf_raw, sinf_size))
+
+
+def rebind_fairplay_ipa(source, destination, source_account, target_account, *, target_key_id=0, library=None):
+    if not isinstance(source_account, FairPlayAccount) or not isinstance(target_account, FairPlayAccount):
+        raise TypeError("source_account and target_account must be FairPlayAccount instances")
+    source_account._prepare()
+    target_account._prepare()
+    lib = library if isinstance(library, Library) else (Library(library) if library is not None else source_account._library)
+    if source_account._library is not lib or target_account._library is not lib:
+        raise ValueError("FairPlay accounts and operation must use the same Library")
+    return json.loads(lib._buffer(lib._function("aauth_fairplay_rebind_ipa"),
+        _path(source), _path(destination), source_account._handle, target_account._handle,
+        _u32(target_key_id, "target_key_id")))
+
+
+def verify_fairplay_signature_preservation(original, personalized, *, library=None):
+    library = library if isinstance(library, Library) else Library(library)
+    return json.loads(library._buffer(
+        library._function("aauth_fairplay_verify_signature_preservation"),
+        _path(original), _path(personalized)))

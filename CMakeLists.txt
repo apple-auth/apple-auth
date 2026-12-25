@@ -197,6 +197,11 @@ if(APPLE_AUTH_WITH_DOWNLOADS)
     FetchContent_MakeAvailable(lzfse)
     target_sources(apple_auth_client PRIVATE
         src/client/download.cpp
+        src/fairplay/enrollment.cpp
+        src/fairplay/keybag.cpp
+        src/fairplay/sidb.cpp
+        src/fairplay/sidb_outer.cpp
+        src/fairplay/ipa.cpp
         src/archive/ipa.cpp
         src/archive/macho.cpp
         src/appstore/client.cpp
@@ -228,6 +233,12 @@ if(APPLE_AUTH_BUILD_EXAMPLES)
         install(TARGETS apple_auth_store RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
     if(APPLE_AUTH_WITH_DOWNLOADS)
+        add_executable(apple_auth_fairplay examples/fairplay.cpp)
+        set_target_properties(apple_auth_fairplay PROPERTIES OUTPUT_NAME apple-auth-fairplay)
+        target_link_libraries(apple_auth_fairplay PRIVATE apple_auth::client)
+        apple_auth_warnings(apple_auth_fairplay)
+        apple_auth_runtime(apple_auth_fairplay)
+        install(TARGETS apple_auth_fairplay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
         add_executable(apple_auth_testflight examples/testflight.cpp)
         set_target_properties(apple_auth_testflight PROPERTIES OUTPUT_NAME apple-auth-testflight)
         target_link_libraries(apple_auth_testflight PRIVATE apple_auth::client nlohmann_json::nlohmann_json)
@@ -253,6 +264,7 @@ if(APPLE_AUTH_BUILD_EXAMPLES)
             set_target_properties(apple_auth_store PROPERTIES INSTALL_RPATH "${apple_auth_example_rpath}")
         endif()
         if(TARGET apple_auth_testflight)
+            set_target_properties(apple_auth_fairplay PROPERTIES INSTALL_RPATH "${apple_auth_example_rpath}")
             set_target_properties(apple_auth_testflight PROPERTIES INSTALL_RPATH "${apple_auth_example_rpath}")
             set_target_properties(apple_auth_appstore PROPERTIES INSTALL_RPATH "${apple_auth_example_rpath}")
         endif()
@@ -276,6 +288,7 @@ if(APPLE_AUTH_WITH_CLIENT)
 endif()
 if(APPLE_AUTH_WITH_DOWNLOADS)
     install(FILES include/apple_auth/testflight.hpp include/apple_auth/appstore.hpp
+        include/apple_auth/fairplay.hpp
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/apple_auth)
     install(FILES ${lzfse_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/apple_auth/licenses RENAME LZFSE.txt)
 endif()

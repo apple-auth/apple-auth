@@ -165,6 +165,186 @@ public struct StoreRequestResult: Sendable {
     public let session: StoreSession
 }
 
+public struct FairPlayAccountInfo: Codable, Sendable {
+    public let dsid: UInt64
+    public let user: UInt32
+    public let preferredKeyId: UInt32
+    public let keyIds: [UInt32]
+}
+
+public struct FairPlaySinfRecipe: Sendable {
+    public let contentKey: Data
+    public let innerIV: Data
+    public let rights: Data
+
+    public init(contentKey: Data, innerIV: Data, rights: Data) {
+        self.contentKey = contentKey
+        self.innerIV = innerIV
+        self.rights = rights
+    }
+}
+
+private struct FairPlayRecipePayload: Decodable {
+    let contentKey: String
+    let innerIv: String
+    let rights: String
+}
+
+public final class FairPlayAccount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handle: OpaquePointer?
+
+    internal init(handle: OpaquePointer) { self.handle = handle }
+    deinit { aauth_fairplay_account_free(handle) }
+
+    public convenience init(dsid: UInt64, user: UInt32) throws {
+        var result: OpaquePointer?
+        try checkClient(aauth_fairplay_account_create(dsid, user, &result))
+        guard let result else { throw AppleAuthError("FairPlay account creation returned no handle") }
+        self.init(handle: result)
+    }
+
+    internal func withHandle<Value>(_ body: (OpaquePointer) throws -> Value) throws -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else { throw AppleAuthError("FairPlay account is closed") }
+        return try body(handle)
+    }
+
+    public static func fromKeybag(dsid: UInt64, keybag: Data, logical52: Data,
+        hardware6: Data) throws -> FairPlayAccount {
+        var result: OpaquePointer?
+        try keybag.withUnsafeBytes { keybag in
+            try logical52.withUnsafeBytes { logical in
+                try hardware6.withUnsafeBytes { hardware in
+                    try checkClient(aauth_fairplay_account_from_keybag(dsid,
+                        keybag.bindMemory(to: UInt8.self).baseAddress, keybag.count,
+                        logical.bindMemory(to: UInt8.self).baseAddress, logical.count,
+                        hardware.bindMemory(to: UInt8.self).baseAddress, hardware.count,
+                        &result))
+                }
+            }
+        }
+        guard let result else { throw AppleAuthError("Keybag import returned no FairPlay account") }
+        return FairPlayAccount(handle: result)
+    }
+
+    public func serialize(encryptionKey: Data? = nil) throws -> Data {
+        let raw = try withHandle { handle in
+            try clientData { aauth_fairplay_account_serialize(handle, $0) }
+        }
+        return try SessionCrypto.encode(raw, key: encryptionKey)
+    }
+
+    public static func deserialize(_ data: Data, encryptionKey: Data? = nil) throws -> FairPlayAccount {
+        let clear = try SessionCrypto.decode(data, key: encryptionKey)
+        var result: OpaquePointer?
+        try clear.withUnsafeBytes { bytes in
+            try checkClient(aauth_fairplay_account_deserialize(
+                bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &result))
+        }
+        guard let result else { throw AppleAuthError("FairPlay account deserialize returned no handle") }
+        return FairPlayAccount(handle: result)
+    }
+
+    public func save(to file: URL, encryptionKey: Data? = nil, overwrite: Bool = true) throws {
+        if encryptionKey != nil || !overwrite {
+            let raw = try withHandle { handle in
+                try clientData { aauth_fairplay_account_serialize(handle, $0) }
+            }
+            try SessionCrypto.save(raw, to: file, key: encryptionKey, overwrite: overwrite)
+            return
+        }
+        let path = try localPath(file)
+        try withHandle { handle in
+            try checkClient(aauth_fairplay_account_save(handle, path))
+        }
+    }
+
+    public static func load(from file: URL, encryptionKey: Data? = nil) throws -> FairPlayAccount {
+        if encryptionKey != nil {
+            return try deserialize(SessionCrypto.read(from: file), encryptionKey: encryptionKey)
+        }
+        let path = try localPath(file)
+        var result: OpaquePointer?
+        try checkClient(aauth_fairplay_account_load(path, &result))
+        guard let result else { throw AppleAuthError("FairPlay account load returned no handle") }
+        return FairPlayAccount(handle: result)
+    }
+
+    public func addModelKey(id: UInt32, key: Data, preferred: Bool = false) throws {
+        try withHandle { handle in
+            try key.withUnsafeBytes { bytes in
+                try checkClient(aauth_fairplay_account_add_model_key(
+                    handle, id, bytes.bindMemory(to: UInt8.self).baseAddress,
+                    bytes.count, preferred ? 1 : 0))
+            }
+        }
+    }
+
+    public func setPreferredKey(id: UInt32) throws {
+        try withHandle { handle in
+            try checkClient(aauth_fairplay_account_set_preferred_key(handle, id))
+        }
+    }
+
+    public func info() throws -> FairPlayAccountInfo {
+        try withHandle { handle in
+            try decodeStore(FairPlayAccountInfo.self,
+                clientData { aauth_fairplay_account_info(handle, $0) })
+        }
+    }
+
+    public func contentKey(sinf: Data) throws -> Data {
+        try withHandle { handle in
+            try sinf.withUnsafeBytes { bytes in
+                try clientData {
+                    aauth_fairplay_account_content_key(
+                        handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, $0)
+                }
+            }
+        }
+    }
+
+    public func extractRecipe(sinf: Data) throws -> FairPlaySinfRecipe {
+        let payload: FairPlayRecipePayload = try withHandle { handle in
+            try sinf.withUnsafeBytes { bytes in
+                try decodeStore(FairPlayRecipePayload.self, clientData {
+                    aauth_fairplay_account_extract_recipe(
+                        handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, $0)
+                })
+            }
+        }
+        guard let contentKey = Data(base64Encoded: payload.contentKey),
+              let innerIV = Data(base64Encoded: payload.innerIv),
+              let rights = Data(base64Encoded: payload.rights) else {
+            throw AppleAuthError("Invalid FairPlay SINF recipe payload")
+        }
+        return FairPlaySinfRecipe(contentKey: contentKey, innerIV: innerIV, rights: rights)
+    }
+
+    public func synthesizeSinf(recipe: FairPlaySinfRecipe, targetDSID: UInt64? = nil,
+        keyID: UInt32? = nil, ownerName: String = "apple-auth") throws -> Data {
+        let owner = try checkedString(ownerName)
+        return try withHandle { handle in
+            try recipe.contentKey.withUnsafeBytes { key in
+                try recipe.innerIV.withUnsafeBytes { iv in
+                    try recipe.rights.withUnsafeBytes { rights in
+                        try clientData {
+                            aauth_fairplay_account_synthesize_sinf(
+                                handle,
+                                key.bindMemory(to: UInt8.self).baseAddress, key.count,
+                                iv.bindMemory(to: UInt8.self).baseAddress, iv.count,
+                                rights.bindMemory(to: UInt8.self).baseAddress, rights.count,
+                                targetDSID ?? 0, keyID ?? 0, owner, $0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public final class StoreClient: Sendable {
     private let runner: StoreRunner
     private let encryptionKey: Data?
@@ -265,6 +445,22 @@ public final class StoreClient: Sendable {
             }
         }
     }
+
+    public func authorizeFairPlay(session: StoreSession,
+        machineName: String = "Mac") async throws -> FairPlayAccount {
+        let machineName = try checkedString(machineName)
+        return try await runner.perform { handle, _ in
+            try withStore(session.plist) { store in
+                var result: OpaquePointer?
+                try checkClient(aauth_store_client_authorize_fairplay(
+                    handle, store, machineName, &result))
+                guard let result else {
+                    throw AppleAuthError("Machine authorization returned no FairPlay account")
+                }
+                return FairPlayAccount(handle: result)
+            }
+        }
+    }
 }
 
 public struct TestFlightArchiveInfo: Codable, Sendable {
@@ -300,6 +496,58 @@ public struct AppStoreDownload: Codable, Sendable {
     public let versionIds: [String]
     public let transportWrapped: Bool?
     public let packageValidated: Bool?
+}
+
+public struct FairPlayDecryption: Codable, Sendable {
+    public let members: UInt64
+    public let binaries: UInt64
+    public let pages: UInt64
+}
+
+public struct FairPlaySignaturePreservation: Codable, Sendable {
+    public let binaries: UInt64
+    public let signedBinaries: UInt64
+}
+
+public struct FairPlayRebind: Codable, Sendable {
+    public let sinfs: UInt64
+    public let signatures: FairPlaySignaturePreservation
+}
+
+public struct TestFlightDecryptedDownload: Decodable, Sendable {
+    public let download: TestFlightDownload
+    public let decryption: FairPlayDecryption
+
+    private enum CodingKeys: String, CodingKey { case decryption }
+    public init(from decoder: Decoder) throws {
+        download = try TestFlightDownload(from: decoder)
+        decryption = try decoder.container(keyedBy: CodingKeys.self)
+            .decode(FairPlayDecryption.self, forKey: .decryption)
+    }
+}
+
+public struct AppStoreDecryptedDownload: Decodable, Sendable {
+    public let download: AppStoreDownload
+    public let decryption: FairPlayDecryption
+
+    private enum CodingKeys: String, CodingKey { case decryption }
+    public init(from decoder: Decoder) throws {
+        download = try AppStoreDownload(from: decoder)
+        decryption = try decoder.container(keyedBy: CodingKeys.self)
+            .decode(FairPlayDecryption.self, forKey: .decryption)
+    }
+}
+
+public struct AppStoreSignedDownload: Decodable, Sendable {
+    public let download: AppStoreDownload
+    public let rebind: FairPlayRebind
+
+    private enum CodingKeys: String, CodingKey { case rebind }
+    public init(from decoder: Decoder) throws {
+        download = try AppStoreDownload(from: decoder)
+        rebind = try decoder.container(keyedBy: CodingKeys.self)
+            .decode(FairPlayRebind.self, forKey: .rebind)
+    }
 }
 
 public struct TestFlightOptions: Sendable, Encodable {
@@ -409,6 +657,17 @@ public final class TestFlightClient: Sendable {
             try decodeStore(TestFlightDownload.self, clientData { aauth_testflight_client_download_ipa(handle, bundle, path, includeSinf ? 1 : 0, $0) })
         }
     }
+    public func downloadDecrypted(bundle: String, to file: URL,
+        account: FairPlayAccount) async throws -> TestFlightDecryptedDownload {
+        let bundle = try checkedString(bundle), path = try localPath(file)
+        return try await runner.perform { handle, _ in
+            try account.withHandle { account in
+                try decodeStore(TestFlightDecryptedDownload.self,
+                    clientData { aauth_testflight_client_download_decrypted(
+                        handle, bundle, path, account, $0) })
+            }
+        }
+    }
 }
 
 public final class AppStoreIosClient: Sendable {
@@ -453,6 +712,35 @@ public final class AppStoreIosClient: Sendable {
         let path = try localPath(file)
         return try await runner.perform { handle, _ in
             try decodeStore(AppStoreDownload.self, clientData { aauth_appstore_ios_client_download_ipa(handle, appID, path, includeSinf ? 1 : 0, $0) })
+        }
+    }
+    public func setFairPlayAccount(_ account: FairPlayAccount) async throws {
+        try await runner.perform { handle, _ in
+            try account.withHandle { account in
+                try checkClient(aauth_appstore_ios_client_set_fairplay_account(handle, account))
+            }
+        }
+    }
+    public func downloadDecrypted(appID: UInt64, to file: URL,
+        account: FairPlayAccount) async throws -> AppStoreDecryptedDownload {
+        let path = try localPath(file)
+        return try await runner.perform { handle, _ in
+            try account.withHandle { account in
+                try decodeStore(AppStoreDecryptedDownload.self,
+                    clientData { aauth_appstore_ios_client_download_decrypted(
+                        handle, appID, path, account, $0) })
+            }
+        }
+    }
+    public func downloadSigned(appID: UInt64, to file: URL,
+        targetAccount: FairPlayAccount) async throws -> AppStoreSignedDownload {
+        let path = try localPath(file)
+        return try await runner.perform { handle, _ in
+            try targetAccount.withHandle { account in
+                try decodeStore(AppStoreSignedDownload.self,
+                    clientData { aauth_appstore_ios_client_download_signed(
+                        handle, appID, path, account, $0) })
+            }
         }
     }
 }
@@ -539,5 +827,45 @@ public enum StoreSupport {
     public static func normalizeIPA(source: URL, destination: URL, expectedBundle: String = "") throws -> TestFlightArchiveInfo {
         let source = try localPath(source), destination = try localPath(destination), bundle = try checkedString(expectedBundle)
         return try decodeStore(TestFlightArchiveInfo.self, clientData { aauth_normalize_testflight_ipa(source, destination, bundle, $0) })
+    }
+
+    public static func decryptFairPlayIPA(source: URL, destination: URL, account: FairPlayAccount,
+        fallbackSinf: Data? = nil) throws -> FairPlayDecryption {
+        let source = try localPath(source), destination = try localPath(destination)
+        return try account.withHandle { handle in
+            if let fallbackSinf, !fallbackSinf.isEmpty {
+                return try fallbackSinf.withUnsafeBytes { sinf in
+                    try decodeStore(FairPlayDecryption.self, clientData {
+                        aauth_fairplay_decrypt_ipa(source, destination, handle,
+                            sinf.bindMemory(to: UInt8.self).baseAddress, sinf.count, $0)
+                    })
+                }
+            }
+            return try decodeStore(FairPlayDecryption.self, clientData {
+                aauth_fairplay_decrypt_ipa(source, destination, handle, nil, 0, $0)
+            })
+        }
+    }
+
+    public static func rebindFairPlayIPA(source: URL, destination: URL,
+        sourceAccount: FairPlayAccount, targetAccount: FairPlayAccount,
+        targetKeyID: UInt32? = nil) throws -> FairPlayRebind {
+        let source = try localPath(source), destination = try localPath(destination)
+        return try sourceAccount.withHandle { sourceHandle in
+            try targetAccount.withHandle { targetHandle in
+                try decodeStore(FairPlayRebind.self, clientData {
+                    aauth_fairplay_rebind_ipa(source, destination, sourceHandle, targetHandle,
+                        targetKeyID ?? 0, $0)
+                })
+            }
+        }
+    }
+
+    public static func verifyFairPlaySignaturePreservation(original: URL,
+        personalized: URL) throws -> FairPlaySignaturePreservation {
+        let original = try localPath(original), personalized = try localPath(personalized)
+        return try decodeStore(FairPlaySignaturePreservation.self, clientData {
+            aauth_fairplay_verify_signature_preservation(original, personalized, $0)
+        })
     }
 }

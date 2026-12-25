@@ -64,8 +64,8 @@ Intermediate files are retained beside the
 requested output in a separate directory. Existing outputs are rejected; the
 IPA is published after ZIP validation and SINF path/count checks.
 
-FairPlay content encryption remains in the IPA. Adding Apple's SINF records does
-not decrypt Mach-O content or provide a FairPlay credential.
+Regular `download()` output remains FairPlay encrypted. Adding Apple's SINF
+records alone does not decrypt Mach-O content.
 
 Set `include_sinf=False` on Python `download()`, `includeSinf: false` in Swift,
 or the third `download()` argument to `false` in C++ to skip SINF insertion.
@@ -74,14 +74,12 @@ The CLI accepts `--tf-download ... --no-sinf`. The C function
 include Apple's records or `0` to skip them. Missing records are a no-op;
 malformed supplied records or manifest mappings fail without publishing an IPA.
 
-The downloaded IPA can be decrypted with
-[fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt), using a
-`credential.bin` matching the target SINF's **`user` + `key`** selectors. The same
-Apple ID alone does not guarantee the same credential: App Store and TestFlight
-licenses can use different selectors. Retrieve the credential using the target
-TestFlight IPA/SINF, rather than accepting an automatically selected App Store
-license. Credentials can work across apps sharing the selectors; do not assume
-that there are universally exactly two credentials.
+`download_decrypted(bundle, destination, account)` performs the download and
+native FairPlay decryption in one operation. Obtain `account` from
+`StoreClient::authorize_fairplay()` / Python `StoreClient.authorize_fairplay()`
+using a Mac Accounts session. The same enrollment can open both App Store and
+TestFlight SINF records, but each SINF yields its own content key; channel or
+Apple ID alone does not identify a content key.
 See the [decryption example](full-docs.md#decrypting-downloaded-ipas).
 
 Fresh Store sign-in with the independent macOS SAP signer was accepted in a C++

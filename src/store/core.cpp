@@ -5,7 +5,7 @@
 
 namespace apple_auth {
 
-Bytes generate_kbsync(std::uint64_t dsid, ByteView hardware, ByteView entropy) {
+KbSyncPair generate_kbsync_pair(std::uint64_t dsid, ByteView hardware, ByteView entropy) {
     crypto::require(dsid && (hardware.size() == 6 || hardware.size() == 20),
                     "kbSync requires nonzero DSID and hardware6 or hardware20");
     auto owned = entropy.empty() ? crypto::random_bytes(1024) : Bytes{};
@@ -18,10 +18,33 @@ Bytes generate_kbsync(std::uint64_t dsid, ByteView hardware, ByteView entropy) {
         }
     } cleanup{owned};
 
-    const auto packet = detail::kbsync::generate_packet(
-        dsid, hardware, entropy.empty() ? ByteView(owned) : entropy);
+    const auto material = entropy.empty() ? ByteView(owned) : entropy;
+    const auto packet = detail::kbsync::generate_packet(dsid, hardware, material);
     crypto::require(packet.has_value(), "kbSync entropy exhausted");
-    return {packet->bytes.begin(), packet->bytes.end()};
+
+    // generate_packet consumes the first nonzero 144 bytes as state and the
+    // following nonzero 48 bytes as the record payload. The authenticated
+    // keybag KDF consumes logical record bytes [50,102): four framing bytes
+    // followed by that exact payload.
+    const auto state = detail::kbsync::sample_nonzero<144>(material);
+    crypto::require(state.has_value(), "kbSync entropy exhausted");
+    const auto payload = detail::kbsync::sample_nonzero<48>(material.subspan(state->consumed));
+    crypto::require(payload.has_value(), "kbSync entropy exhausted");
+    const auto fields = detail::kbsync::fresh_record_fields(std::span<const std::uint8_t, 32>(
+        material.data() + state->consumed + payload->consumed, 32));
+    const auto logical = detail::kbsync::assemble_record(fields, payload->bytes, state->bytes);
+
+    KbSyncPair result;
+    result.packet.assign(packet->bytes.begin(), packet->bytes.end());
+    for (std::size_t index = 0; index < result.logical.size(); ++index) {
+        result.logical[index] =
+            static_cast<std::uint8_t>(logical[50 + index] ^ detail::kbsync::record_values[0]);
+    }
+    return result;
+}
+
+Bytes generate_kbsync(std::uint64_t dsid, ByteView hardware, ByteView entropy) {
+    return generate_kbsync_pair(dsid, hardware, entropy).packet;
 }
 
 namespace {

@@ -1,7 +1,15 @@
 #pragma once
 #include <apple_auth/client.hpp>
+#include <apple_auth/fairplay.hpp>
 
 namespace apple_auth {
+
+// Creates a transaction-2 kbSync and immediately uses that exact generation
+// for /commerce/machine/authorize, then imports the returned keybag. No saved
+// kbSync, raw keybag, or manual model-key injection is involved.
+APPLE_AUTH_CLIENT_EXPORT FairPlayAccount authorize_fairplay(StoreClient& client,
+                                                            StoreSession& session,
+                                                            std::string machine_name = "Mac");
 
 struct AppStoreIosOffer {
     std::uint64_t app_id = 0;
@@ -15,6 +23,16 @@ struct AppStoreIosDownload {
     std::string sha256;
     std::vector<std::uint32_t> main_cryptids;
     std::vector<std::string> version_ids;
+};
+
+struct AppStoreIosDecryptedDownload {
+    AppStoreIosDownload download;
+    FairPlayDecryptResult decryption;
+};
+
+struct AppStoreIosSignedDownload {
+    AppStoreIosDownload download;
+    FairPlayRebindResult rebind;
 };
 
 // saved_context is the JSON returned by StoreSession::ios_context().
@@ -39,6 +57,10 @@ class AppStoreIosClient {
 
     APPLE_AUTH_CLIENT_EXPORT Bytes catalog(std::uint64_t app_id);
     APPLE_AUTH_CLIENT_EXPORT void set_download_transport(DownloadTransport transport);
+    // Associates the Store session with its FairPlay authorization once.
+    // The account DSID must match the session DSID. The account is cloned, so
+    // callers may continue using the original handle independently.
+    APPLE_AUTH_CLIENT_EXPORT void set_fairplay_account(const FairPlayAccount& account);
     APPLE_AUTH_CLIENT_EXPORT AppStoreIosOffer offer(std::uint64_t app_id);
 
     APPLE_AUTH_CLIENT_EXPORT Bytes metadata(std::uint64_t app_id);
@@ -50,6 +72,17 @@ class AppStoreIosClient {
     APPLE_AUTH_CLIENT_EXPORT AppStoreIosDownload download(std::uint64_t app_id,
                                                           const std::filesystem::path& destination,
                                                           bool include_sinf = true);
+    APPLE_AUTH_CLIENT_EXPORT AppStoreIosDecryptedDownload
+    download_decrypted(std::uint64_t app_id,
+                       const std::filesystem::path& destination,
+                       const FairPlayAccount& account);
+
+    // Keeps Apple's encrypted executable and code signature byte-identical;
+    // only Store personalization files such as SINF may differ from CDN bytes.
+    APPLE_AUTH_CLIENT_EXPORT AppStoreIosSignedDownload
+    download_signed(std::uint64_t app_id,
+                    const std::filesystem::path& destination,
+                    const FairPlayAccount& target_account);
 
   private:
     struct Impl;

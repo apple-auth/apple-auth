@@ -49,10 +49,13 @@ even when the device's GrandSlam preset is Mac. The old `login_store()` /
 Store clients or Mac PET entry point for the other protocols. All language bindings use the
 same native checks and build-time feature gate.
 
-App downloads preserve FairPlay content encryption. The SDK does not install or
-launch apps, decrypt their content, import system accounts or enroll users in
-TestFlight betas. Free iOS license acquisition is explicit; paid purchases and
-Mac license acquisition are not provided.
+Regular app downloads preserve FairPlay content encryption. Download-enabled
+builds can also authorize and import a machine keybag, decrypt App Store and
+TestFlight IPAs, or rebind App Store SINF records to a second authorized account
+without changing encrypted executables or Apple signatures. The SDK does not
+install or launch apps, import system accounts or enroll users in TestFlight
+betas. Free iOS license acquisition is explicit; paid purchases and Mac license
+acquisition are not provided.
 
 ## Identities and sessions
 
@@ -645,49 +648,51 @@ checked before publication. Apple-provided SINF records are added by default;
 `download()` argument `false`, or CLI `download ... --no-sinf` preserves the
 original CDN bytes. Metadata, the original IPA and SINF/receipt material are
 retained beside the output. `bytes` is the CDN transfer size; `sha256` and
-`members` describe the published IPA. The SDK does not personalize receipts or
-decrypt the app.
+`members` describe the published IPA. Regular `download()` does not decrypt the
+app; use the FairPlay APIs below when decryption or SINF rebinding is required.
 
 ### Decrypting downloaded IPAs
 
-Downloaded iOS App Store and TestFlight IPAs can be decrypted with
-[fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt).
-Use a 16-byte `credential.bin` matching the target SINF's **`user` + `key`**
-selectors. The same Apple ID is not sufficient to guarantee a matching
-credential: App Store and TestFlight licenses can use different selector pairs.
+Use a Mac Accounts Store session to create the account/device FairPlay enrollment:
 
-For a TestFlight download, retrieve using that TestFlight IPA/SINF; for an App
-Store download, use its App Store IPA/SINF. The retriever's default first
-supported installed app may select another license group. On the supported
-jailbroken device, select the target license explicitly (run from the
-`fairplay-decrypt` checkout, after its setup):
+```python
+with mac_store.authorize_fairplay(mac_session) as account:
+    app_store = AppStoreIosClient(configurator_session, "pl", library=library)
+    app = app_store.download_decrypted(
+        899247664, "TestFlight-AppStore-decrypted.ipa", account)
 
-```sh
-python credential-retrieval/retrieve.py --ipa /path/to/target-encrypted.ipa \
-  --output-dir /path/to/new-credential-directory
+    beta = TestFlightClient.from_store_session(
+        mac_session, hardware20, mac_headers, library=library)
+    tf = beta.download_decrypted(
+        "ph.telegra.Telegraph", "Telegram-TestFlight-decrypted.ipa", account)
 ```
 
-The IPA must contain its SINF, which the SDK now inserts by default. Upstream
-also accepts `--sinf /path/to/license.sinf`; use `--sinf-member` when one IPA
-contains distinct selectors. An installed app with a supported matching license
-is still required; a credential cannot be recovered from the IPA alone.
+`authorize_fairplay()` generates a fresh transaction-2 kbSync pair, uses its
+packet in `/commerce/machine/authorize`, authenticates the returned keybag with
+the same logical payload and imports all type-110 model keys. The returned
+`FairPlayAccount` owns the DSID and enrollment, so clients do not need to persist
+raw keybags or call `add_model_key()`.
 
-Credentials are not necessarily app-specific. Live controls confirmed cross-app
-reuse for matching selectors, different credentials in the same account, and
-matching selectors across an App Store and TestFlight download. Distribution
-channel alone does not identify the credential, and those controls do not
-establish a universal number of credentials. Compare `user` + `key` selectors
-and choose the matching retrieval source.
+The enrollment/model key opens a SINF private record. It is not the final app
+content key: App Store and TestFlight SINF records can be opened by the same
+enrollment while producing different 16-byte content keys. Decryption therefore
+always parses the SINF embedded for each Mach-O instead of selecting a key by
+distribution channel.
 
-Follow the upstream setup instructions, then run from the `fairplay-decrypt` directory:
+To preserve Apple's encrypted binary and code signature while assigning an App
+Store download to another account, authorize both accounts and attach the source
+once:
 
-```sh
-python decrypt.py /path/to/encrypted.ipa /path/to/decrypted.ipa \
-  --credential /path/to/credential.bin
+```python
+app_store.set_fairplay_account(source_account)
+result = app_store.download_signed(
+    899247664, "TestFlight-target-signed.ipa", target_account)
 ```
 
-The upstream documentation covers credential retrieval and supported IPA formats.
-Decryption is a separate step after the SDK finishes downloading the IPA.
+`download_signed()` downloads under the source Store session, synthesizes target
+SINF records from the source licenses and verifies that every executable member
+and embedded Apple code-signature blob is byte-identical. The source account is
+cloned into the client; passing it does not transfer or invalidate its handle.
 
 ### macOS App Store
 
@@ -2303,7 +2308,9 @@ were not established by those controls.
 HTTPS verifies certificates/hostnames; built-in transports bound responses and
 handle redirects explicitly. Windows uses curl/Schannel and Swift uses the Apple
 system trust store. The SDK's archive integrity checks do not establish installer
-certificate trust. No workflow supplies a FairPlay credential or content decryption.
+certificate trust. FairPlay authorization and decryption are available only in
+download-enabled builds and still require valid account sessions and licenses for
+the requested apps.
 
 ## Documentation map
 

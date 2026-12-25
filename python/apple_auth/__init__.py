@@ -3,9 +3,10 @@ from .models import DeviceInfo, DownloadResponse, HttpRequest, HttpResponse, Htt
 from .native import AccountSession, Client, DEVICE_PLATFORMS, Library, NativeError, StoreSession, find_library
 from .device import Device
 from .async_device import AsyncDevice
-from .store import (StoreClient, StoreTransport, TestFlightClient, AppStoreIosClient, AppStoreMacClient,
+from .store import (StoreClient, StoreTransport, FairPlayAccount, TestFlightClient, AppStoreIosClient, AppStoreMacClient,
                     STORE_PROTOCOLS, generate_kbsync, unwrap_testflight_transport,
-                    normalize_testflight_ipa, unwrap_appstore_mac_package)
+                    normalize_testflight_ipa, unwrap_appstore_mac_package,
+                    decrypt_fairplay_ipa, rebind_fairplay_ipa, verify_fairplay_signature_preservation)
 
 __version__ = "0.1.5"
 __all__ = [
@@ -13,7 +14,8 @@ __all__ = [
     "HttpRequest", "HttpResponse", "HttpTiming", "Library", "NativeError", "Session",
     "TrustedPhoneNumber", "Verification",
     "StoreSession", "find_library",
-    "StoreClient", "StoreTransport", "TestFlightClient", "AppStoreIosClient", "AppStoreMacClient",
+    "StoreClient", "StoreTransport", "FairPlayAccount", "TestFlightClient", "AppStoreIosClient", "AppStoreMacClient",
     "STORE_PROTOCOLS", "generate_kbsync", "unwrap_testflight_transport",
     "normalize_testflight_ipa", "unwrap_appstore_mac_package",
+    "decrypt_fairplay_ipa", "rebind_fairplay_ipa", "verify_fairplay_signature_preservation",
 ]

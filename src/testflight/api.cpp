@@ -125,6 +125,33 @@ TestFlightDownload TestFlightClient::download(const std::string& bundle,
                                              impl_->download_transport);
 }
 
+TestFlightDecryptedDownload
+TestFlightClient::download_decrypted(const std::string& bundle,
+                                     const std::filesystem::path& output,
+                                     const FairPlayAccount& account) {
+    netdetail::require(bool(impl_), "TestFlight client is closed");
+    netdetail::require(account.dsid() == impl_->engine.dsid(),
+                       "FairPlay account does not match TestFlight session DSID");
+    netdetail::require(!output.empty() && !std::filesystem::exists(output),
+                       "TestFlight decrypted output already exists or is invalid");
+    auto encrypted = output;
+    encrypted += ".encrypted-" + netdetail::hex(netdetail::random_bytes(8)) + ".ipa";
+    TestFlightDecryptedDownload result;
+    try {
+        result.download = download(bundle, encrypted, true);
+        result.decryption = decrypt_fairplay_ipa(encrypted, output, account.enrollment());
+        result.download.archive.clear_images += result.download.archive.encrypted_images;
+        result.download.archive.encrypted_images = 0;
+        std::error_code code;
+        std::filesystem::remove(encrypted, code);
+    } catch (...) {
+        std::error_code code;
+        std::filesystem::remove(encrypted, code);
+        throw;
+    }
+    return result;
+}
+
 std::uint64_t unwrap_testflight_transport(const std::filesystem::path& input,
                                           const std::filesystem::path& output,
                                           ByteView hardware,

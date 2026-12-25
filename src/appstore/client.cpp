@@ -163,6 +163,61 @@ void validate_ipa(const Path& file, AppStoreIosDownload& result) {
 }
 } // namespace
 
+FairPlayAccount
+authorize_fairplay(StoreClient& client, StoreSession& session, std::string machine_name) {
+    require(session.protocol() == StoreProtocol::macos_accounts,
+            "FairPlay authorization requires a Mac Accounts Store session");
+    require(!machine_name.empty() && machine_name.size() <= 255 &&
+                std::all_of(machine_name.begin(),
+                            machine_name.end(),
+                            [](unsigned char value) {
+                                return value >= 0x20 && value != 0x7f;
+                            }),
+            "Invalid FairPlay machine name");
+    require(decimal(session.account_id()), "Invalid FairPlay account DSID");
+    const auto dsid = std::stoull(session.account_id());
+    require(dsid != 0, "FairPlay account DSID must be nonzero");
+    const auto hardware = unhex(session.guid());
+    require(hardware.size() == 6, "FairPlay authorization requires hardware6 GUID");
+    auto guid = session.guid();
+    std::transform(guid.begin(), guid.end(), guid.begin(), [](unsigned char value) {
+        return static_cast<char>(std::toupper(value));
+    });
+
+    auto kbsync = generate_kbsync_pair(dsid, hardware);
+
+    struct KbSyncCleanup {
+        KbSyncPair& value;
+
+        ~KbSyncCleanup() {
+            crypto::wipe(value.packet.data(), value.packet.size());
+            crypto::wipe(value.logical.data(), value.logical.size());
+        }
+    } cleanup{kbsync};
+
+    Json payload{{"kbsync", base64(kbsync.packet)},
+                 {"guid", std::move(guid)},
+                 {"machineName", std::move(machine_name)},
+                 {"ownerDsid", dsid},
+                 {"needDiv", "1"},
+                 {"reason", "refetchApps"}};
+    const auto saved = parse_plist(session.plist());
+    payload["xToken"] = saved.at("account").at("passwordToken");
+    auto response = client.request(session,
+                                   {"https://buy.itunes.apple.com/commerce/machine/authorize",
+                                    "POST",
+                                    {{"Content-Type", "application/x-apple-plist"}},
+                                    encode_plist(payload)});
+    require(response.status == 200, "FairPlay machine authorization request failed");
+    const auto result = parse_plist(response.body);
+    require(result.contains("keybag") && result.at("keybag").is_binary(),
+            "FairPlay machine authorization returned no keybag");
+    const auto& keybag = result.at("keybag").get_binary();
+    require(!keybag.empty() && keybag.size() <= 1024 * 1024,
+            "Invalid FairPlay authorization keybag");
+    return FairPlayAccount::from_keybag(dsid, keybag, kbsync.logical, hardware);
+}
+
 struct AppStoreIosClient::Impl {
     Json context;
     Transport transport;
@@ -170,6 +225,7 @@ struct AppStoreIosClient::Impl {
     std::uint64_t dsid = 0;
     Bytes hardware;
     Headers headers;
+    std::unique_ptr<FairPlayAccount> fairplay_account;
 
     Impl(ByteView encoded, Transport custom, Headers overrides)
         : context(Json::parse(encoded.begin(), encoded.end())),
@@ -323,6 +379,14 @@ void AppStoreIosClient::set_download_transport(DownloadTransport transport) {
     impl_->download_transport = std::move(transport);
 }
 
+void AppStoreIosClient::set_fairplay_account(const FairPlayAccount& account) {
+    require(bool(impl_), "App Store client is closed");
+    require(account.dsid() == impl_->dsid,
+            "FairPlay source account does not match App Store session DSID");
+    account.preferred_key_id();
+    impl_->fairplay_account = std::make_unique<FairPlayAccount>(account.clone());
+}
+
 AppStoreIosClient::~AppStoreIosClient() = default;
 AppStoreIosClient::AppStoreIosClient(AppStoreIosClient&&) noexcept = default;
 AppStoreIosClient& AppStoreIosClient::operator=(AppStoreIosClient&&) noexcept = default;
@@ -440,6 +504,64 @@ AppStoreIosDownload AppStoreIosClient::download(std::uint64_t app_id, const Path
     const auto& output = sinfs.empty() ? source : personalized;
     result.sha256 = file_digest(output, MBEDTLS_MD_SHA256);
     copy_file_no_replace(output, destination);
+    return result;
+}
+
+AppStoreIosDecryptedDownload AppStoreIosClient::download_decrypted(std::uint64_t app_id,
+                                                                   const Path& destination,
+                                                                   const FairPlayAccount& account) {
+    require(bool(impl_), "App Store client was moved");
+    require(account.dsid() == impl_->dsid,
+            "FairPlay account does not match App Store session DSID");
+    require(!destination.empty() && !std::filesystem::exists(destination),
+            "App Store decrypted output already exists or is invalid");
+    auto encrypted = destination;
+    encrypted += ".encrypted-" + hex(random_bytes(8)) + ".ipa";
+    AppStoreIosDecryptedDownload result;
+    try {
+        result.download = download(app_id, encrypted, true);
+        result.decryption = decrypt_fairplay_ipa(encrypted, destination, account.enrollment());
+        std::error_code code;
+        std::filesystem::remove(encrypted, code);
+        result.download.path = destination;
+        result.download.members = result.decryption.members;
+        result.download.sha256 = file_digest(destination, MBEDTLS_MD_SHA256);
+        std::fill(result.download.main_cryptids.begin(), result.download.main_cryptids.end(), 0);
+    } catch (...) {
+        std::error_code code;
+        std::filesystem::remove(encrypted, code);
+        throw;
+    }
+    return result;
+}
+
+AppStoreIosSignedDownload AppStoreIosClient::download_signed(
+    std::uint64_t app_id, const Path& destination, const FairPlayAccount& target_account) {
+    require(bool(impl_), "App Store client was moved");
+    require(bool(impl_->fairplay_account), "App Store client has no FairPlay source account");
+    const auto target_key_id = target_account.preferred_key_id();
+    require(!destination.empty() && !std::filesystem::exists(destination),
+            "App Store signed output already exists or is invalid");
+    auto bound_source = destination;
+    bound_source += ".source-" + hex(random_bytes(8)) + ".ipa";
+    AppStoreIosSignedDownload result;
+    try {
+        result.download = download(app_id, bound_source, true);
+        result.rebind = rebind_fairplay_ipa(bound_source,
+                                            destination,
+                                            impl_->fairplay_account->enrollment(),
+                                            target_account.dsid(),
+                                            target_account.enrollment(),
+                                            target_key_id);
+        std::error_code code;
+        std::filesystem::remove(bound_source, code);
+        result.download.path = destination;
+        result.download.sha256 = file_digest(destination, MBEDTLS_MD_SHA256);
+    } catch (...) {
+        std::error_code code;
+        std::filesystem::remove(bound_source, code);
+        throw;
+    }
     return result;
 }
 

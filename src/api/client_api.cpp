@@ -46,10 +46,14 @@ struct aauth_appstore_ios_client {
 struct aauth_appstore_mac_client {
     AppStoreMacClient value;
 };
+struct aauth_fairplay_account {
+    FairPlayAccount value;
+};
 #else
 struct aauth_testflight_client {};
 struct aauth_appstore_ios_client {};
 struct aauth_appstore_mac_client {};
+struct aauth_fairplay_account {};
 #endif
 
 namespace {
@@ -248,6 +252,22 @@ netdetail::Json archive_info(const TestFlightArchiveInfo &info) {
             {"members", info.members},
             {"encrypted_images", info.encrypted_images},
             {"clear_images", info.clear_images}};
+}
+
+std::string path_string(const std::filesystem::path &path);
+netdetail::Json appstore_ios_download(const AppStoreIosDownload& value) {
+    return {{"offer",
+             {{"app_id", value.offer.app_id},
+              {"bundle", value.offer.bundle},
+              {"version", value.offer.version},
+              {"external_version_id", value.offer.external_version_id}}},
+            {"path", path_string(value.path)},
+            {"material_directory", path_string(value.material_directory)},
+            {"bytes", value.bytes},
+            {"members", value.members},
+            {"sha256", value.sha256},
+            {"main_cryptids", value.main_cryptids},
+            {"version_ids", value.version_ids}};
 }
 
 std::string path_string(const std::filesystem::path &path) {
@@ -675,7 +695,8 @@ aauth_status aauth_client_features(aauth_client_buffer *output) {
 #endif
         write_json({{"store_protocols", true}, {"store_core", true}, {"store_memory", true},
                     {"sms_delivery_recovery", true},
-                    {"downloads", downloads}, {"session_encryption", true}}, output);
+                    {"downloads", downloads}, {"fairplay", downloads},
+                    {"session_encryption", true}}, output);
     });
 }
 
@@ -793,6 +814,311 @@ aauth_status aauth_store_session_testflight_context(const aauth_store_session *s
             output);
     });
 }
+
+aauth_status aauth_fairplay_account_create(std::uint64_t dsid,
+                                           std::uint32_t user,
+                                           aauth_fairplay_account** output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(dsid && output);
+        auto result = std::make_unique<aauth_fairplay_account>(
+            aauth_fairplay_account{FairPlayAccount(dsid, user)});
+        *output = result.release();
+#else
+        (void)dsid; (void)user; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_from_keybag(
+    std::uint64_t dsid, const std::uint8_t* keybag, std::size_t keybag_size,
+    const std::uint8_t* logical, std::size_t logical_size,
+    const std::uint8_t* hardware, std::size_t hardware_size,
+    aauth_fairplay_account** output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(dsid && keybag && keybag_size && logical && logical_size == 52 &&
+                hardware && hardware_size == 6 && output);
+        auto result = std::make_unique<aauth_fairplay_account>(aauth_fairplay_account{
+            FairPlayAccount::from_keybag(dsid, {keybag, keybag_size},
+                                         {logical, logical_size}, {hardware, hardware_size})});
+        *output = result.release();
+#else
+        (void)dsid; (void)keybag; (void)keybag_size; (void)logical; (void)logical_size;
+        (void)hardware; (void)hardware_size; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_add_model_key(
+    aauth_fairplay_account* account, std::uint32_t key_id,
+    const std::uint8_t* key, std::size_t key_size, int preferred) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && key && key_size == 16 && (preferred == 0 || preferred == 1));
+        account->value.add_model_key(key_id, {key, key_size}, preferred != 0);
+#else
+        (void)account; (void)key_id; (void)key; (void)key_size; (void)preferred;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_set_preferred_key(aauth_fairplay_account* account,
+                                                      std::uint32_t key_id) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account);
+        account->value.set_preferred_key(key_id);
+#else
+        (void)account; (void)key_id;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_serialize(const aauth_fairplay_account* account,
+                                              aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && output);
+        auto data = account->value.serialize();
+        copy_buffer(data, output);
+#else
+        (void)account; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_deserialize(const std::uint8_t* data,
+                                                std::size_t size,
+                                                aauth_fairplay_account** output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(data && size && size <= 16 * 1024 * 1024 && output);
+        auto result = std::make_unique<aauth_fairplay_account>(
+            aauth_fairplay_account{FairPlayAccount::deserialize({data, size})});
+        *output = result.release();
+#else
+        (void)data; (void)size; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_save(const aauth_fairplay_account* account,
+                                         const char* path) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account);
+        account->value.save(utf8_path(path));
+#else
+        (void)account; (void)path;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_load(const char* path, aauth_fairplay_account** output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(output);
+        auto result = std::make_unique<aauth_fairplay_account>(
+            aauth_fairplay_account{FairPlayAccount::load(utf8_path(path))});
+        *output = result.release();
+#else
+        (void)path; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_store_client_authorize_fairplay(
+    aauth_store_client* client, aauth_store_session* session, const char* machine_name,
+    aauth_fairplay_account** output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client && session && output);
+        auto result = std::make_unique<aauth_fairplay_account>(aauth_fairplay_account{
+            authorize_fairplay(client->value, session->value,
+                               machine_name ? std::string(machine_name) : std::string("Mac"))});
+        *output = result.release();
+#else
+        (void)client; (void)session; (void)machine_name; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_info(const aauth_fairplay_account* account,
+                                         aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && output);
+        const auto ids = account->value.key_ids();
+        write_json({{"dsid", account->value.dsid()},
+                    {"user", account->value.user()},
+                    {"preferred_key_id", ids.empty() ? std::uint32_t{0} : account->value.preferred_key_id()},
+                    {"key_ids", ids}}, output);
+#else
+        (void)account; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_content_key(const aauth_fairplay_account* account,
+                                                const std::uint8_t* sinf,
+                                                std::size_t sinf_size,
+                                                aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && sinf && sinf_size && output);
+        const auto key = account->value.enrollment().content_key({sinf, sinf_size});
+        copy_buffer(Bytes(key.begin(), key.end()), output);
+#else
+        (void)account; (void)sinf; (void)sinf_size; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_extract_recipe(const aauth_fairplay_account* account,
+                                                   const std::uint8_t* sinf,
+                                                   std::size_t sinf_size,
+                                                   aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && sinf && sinf_size && output);
+        const auto recipe = account->value.enrollment().extract_recipe({sinf, sinf_size});
+        write_json({{"content_key", base64(recipe.content_key)},
+                    {"inner_iv", base64(recipe.inner_iv)},
+                    {"rights", base64(recipe.rights)}}, output);
+#else
+        (void)account; (void)sinf; (void)sinf_size; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_account_synthesize_sinf(
+    const aauth_fairplay_account* account,
+    const std::uint8_t* content_key, std::size_t content_key_size,
+    const std::uint8_t* inner_iv, std::size_t inner_iv_size,
+    const std::uint8_t* rights, std::size_t rights_size,
+    std::uint64_t target_dsid, std::uint32_t key_id, const char* owner_name,
+    aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && content_key && content_key_size == 16 &&
+                inner_iv && inner_iv_size == 16 && rights && rights_size && output);
+        FairPlaySinfRecipe recipe;
+        std::copy_n(content_key, 16, recipe.content_key.begin());
+        std::copy_n(inner_iv, 16, recipe.inner_iv.begin());
+        recipe.rights.assign(rights, rights + rights_size);
+        const auto dsid = target_dsid ? target_dsid : account->value.dsid();
+        const auto selected_key = key_id ? key_id : account->value.preferred_key_id();
+        const std::string_view owner = (owner_name && *owner_name) ? owner_name : "apple-auth";
+        copy_buffer(account->value.enrollment().synthesize_sinf(recipe, dsid, selected_key, owner),
+                    output);
+#else
+        (void)account; (void)content_key; (void)content_key_size; (void)inner_iv;
+        (void)inner_iv_size; (void)rights; (void)rights_size; (void)target_dsid;
+        (void)key_id; (void)owner_name; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_decrypt_ipa(const char* source,
+                                        const char* destination,
+                                        const aauth_fairplay_account* account,
+                                        const std::uint8_t* fallback_sinf,
+                                        std::size_t fallback_sinf_size,
+                                        aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(account && output && (!fallback_sinf_size || fallback_sinf));
+        const ByteView fallback =
+            fallback_sinf_size ? ByteView(fallback_sinf, fallback_sinf_size) : ByteView{};
+        const auto result = decrypt_fairplay_ipa(
+            utf8_path(source), utf8_path(destination), account->value.enrollment(), fallback);
+        write_json({{"members", result.members},
+                    {"binaries", result.binaries},
+                    {"pages", result.pages}}, output);
+#else
+        (void)source; (void)destination; (void)account; (void)fallback_sinf;
+        (void)fallback_sinf_size; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_rebind_ipa(const char* source,
+                                       const char* destination,
+                                       const aauth_fairplay_account* source_account,
+                                       const aauth_fairplay_account* target_account,
+                                       std::uint32_t target_key_id,
+                                       aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(source_account && target_account && output);
+        const auto key_id = target_key_id ? target_key_id : target_account->value.preferred_key_id();
+        const auto result = rebind_fairplay_ipa(
+            utf8_path(source), utf8_path(destination),
+            source_account->value.enrollment(),
+            target_account->value.dsid(),
+            target_account->value.enrollment(),
+            key_id);
+        write_json({{"sinfs", result.sinfs},
+                    {"signatures", {{"binaries", result.signatures.binaries},
+                                    {"signed_binaries", result.signatures.signed_binaries}}}},
+                   output);
+#else
+        (void)source; (void)destination; (void)source_account; (void)target_account;
+        (void)target_key_id; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_fairplay_verify_signature_preservation(const char* original,
+                                                          const char* personalized,
+                                                          aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(output);
+        const auto result = verify_fairplay_signature_preservation(
+            utf8_path(original), utf8_path(personalized));
+        write_json({{"binaries", result.binaries},
+                    {"signed_binaries", result.signed_binaries}}, output);
+#else
+        (void)original; (void)personalized; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+void aauth_fairplay_account_free(aauth_fairplay_account* account) { delete account; }
 
 aauth_status aauth_testflight_client_set_download_transport(
     aauth_testflight_client* client, aauth_download_callback download, void* context) {
@@ -963,6 +1289,28 @@ aauth_status aauth_testflight_client_download_ipa(aauth_testflight_client *clien
     });
 }
 
+aauth_status aauth_testflight_client_download_decrypted(
+    aauth_testflight_client* client, const char* bundle, const char* path,
+    const aauth_fairplay_account* account, aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client && bundle && account && output);
+        const auto result = client->value.download_decrypted(
+            bundle, utf8_path(path), account->value);
+        write_json({{"archive", archive_info(result.download.archive)},
+                    {"downloaded_bytes", result.download.downloaded_bytes},
+                    {"artifacts", path_string(result.download.artifacts)},
+                    {"decryption", {{"members", result.decryption.members},
+                                    {"binaries", result.decryption.binaries},
+                                    {"pages", result.decryption.pages}}}}, output);
+#else
+        (void)client; (void)bundle; (void)path; (void)account; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
 aauth_status aauth_appstore_ios_client_create(const uint8_t *data, size_t size,
                                               const aauth_client_options *transport,
                                               const char *headers_json,
@@ -1041,25 +1389,68 @@ aauth_status aauth_appstore_ios_client_download_ipa(aauth_appstore_ios_client *c
 #ifdef APPLE_AUTH_WITH_DOWNLOADS
         require(client && app_id && output && (include_sinf == 0 || include_sinf == 1));
         const auto r = client->value.download(app_id, utf8_path(path), include_sinf != 0);
-        write_json({{"offer",
-                     {{"app_id", r.offer.app_id},
-                      {"bundle", r.offer.bundle},
-                      {"version", r.offer.version},
-                      {"external_version_id", r.offer.external_version_id}}},
-                    {"path", path_string(r.path)},
-                    {"material_directory", path_string(r.material_directory)},
-                    {"bytes", r.bytes},
-                    {"members", r.members},
-                    {"sha256", r.sha256},
-                    {"main_cryptids", r.main_cryptids},
-                    {"version_ids", r.version_ids}},
-                   output);
+        write_json(appstore_ios_download(r), output);
 #else
         (void)client;
         (void)app_id;
         (void)path;
         (void)include_sinf;
         (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_appstore_ios_client_set_fairplay_account(
+    aauth_appstore_ios_client* client, const aauth_fairplay_account* account) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client && account);
+        client->value.set_fairplay_account(account->value);
+#else
+        (void)client; (void)account;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_appstore_ios_client_download_decrypted(
+    aauth_appstore_ios_client* client, std::uint64_t app_id, const char* path,
+    const aauth_fairplay_account* account, aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client && app_id && account && output);
+        const auto result = client->value.download_decrypted(
+            app_id, utf8_path(path), account->value);
+        auto json = appstore_ios_download(result.download);
+        json["decryption"] = {{"members", result.decryption.members},
+                              {"binaries", result.decryption.binaries},
+                              {"pages", result.decryption.pages}};
+        write_json(json, output);
+#else
+        (void)client; (void)app_id; (void)path; (void)account; (void)output;
+        throw apple_auth::Error(ErrorCode::unsupported,
+                                "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
+#endif
+    });
+}
+
+aauth_status aauth_appstore_ios_client_download_signed(
+    aauth_appstore_ios_client* client, std::uint64_t app_id, const char* path,
+    const aauth_fairplay_account* target, aauth_client_buffer* output) {
+    return guard([&] {
+#ifdef APPLE_AUTH_WITH_DOWNLOADS
+        require(client && app_id && target && output);
+        const auto result = client->value.download_signed(app_id, utf8_path(path), target->value);
+        auto json = appstore_ios_download(result.download);
+        json["rebind"] = {{"sinfs", result.rebind.sinfs},
+                          {"signatures", {{"binaries", result.rebind.signatures.binaries},
+                                          {"signed_binaries", result.rebind.signatures.signed_binaries}}}};
+        write_json(json, output);
+#else
+        (void)client; (void)app_id; (void)path; (void)target; (void)output;
         throw apple_auth::Error(ErrorCode::unsupported,
                                 "Rebuild with APPLE_AUTH_WITH_DOWNLOADS=ON");
 #endif

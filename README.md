@@ -112,14 +112,16 @@ iOS App Store: Mac SAP1 → Configurator authentication with password/2FA → iO
 cookies → public catalog and encrypted IPA download, with explicit zero-price
 license acquisition. [Commands and session requirements](docs/appstore.md#ios-app-store).
 
-Downloaded iOS App Store and TestFlight IPAs can be decrypted with
-[fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt).
-Use a `credential.bin` matching the target SINF's **`user` + `key`** selectors.
-One Apple ID can have different credentials; App Store/TestFlight origin alone
-does not determine which one to use. [Credential selection](docs/full-docs.md#decrypting-downloaded-ipas).
+Download-enabled builds can authorize a Mac Accounts Store session, authenticate
+and import the returned machine keybag, then decrypt App Store or TestFlight IPAs
+without an external credential extractor. One enrollment can open licenses from
+both services, while each SINF still produces its own content key. App Store
+downloads can also be rebound to a second authorized Apple ID while leaving the
+encrypted executables and their Apple signatures byte-identical.
+[FairPlay authorization and download APIs](docs/appstore.md#fairplay-authorization-and-decryption).
 SINF records are inserted by default for TestFlight and iOS App Store downloads;
 pass `include_sinf=False` in Python (`includeSinf: false` in Swift) to skip them.
-[Decryption example](docs/full-docs.md#decrypting-downloaded-ipas).
+[Decryption examples](docs/full-docs.md#decrypting-downloaded-ipas).
 
 `AppStoreMacClient` and `apple-auth-appstore --mac` download macOS Store assets
 and remove dpInfo3 to produce checked `.pkg` files using saved Mac sessions.

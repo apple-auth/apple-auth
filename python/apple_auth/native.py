@@ -250,6 +250,24 @@ class Library:
             "aauth_store_client_request": [handle, handle, c.POINTER(_Request), buffer],
             "aauth_store_session_ios_context": [handle, text, buffer],
             "aauth_store_session_testflight_context": [handle, data, size, text, buffer],
+            "aauth_fairplay_account_create": [c.c_uint64, c.c_uint32, result],
+            "aauth_fairplay_account_from_keybag": [c.c_uint64, data, size, data, size, data, size, result],
+            "aauth_fairplay_account_add_model_key": [handle, c.c_uint32, data, size, c.c_int],
+            "aauth_fairplay_account_set_preferred_key": [handle, c.c_uint32],
+            "aauth_fairplay_account_serialize": [handle, buffer],
+            "aauth_fairplay_account_deserialize": [data, size, result],
+            "aauth_fairplay_account_save": [handle, text],
+            "aauth_fairplay_account_load": [text, result],
+            "aauth_store_client_authorize_fairplay": [handle, handle, text, result],
+            "aauth_fairplay_account_info": [handle, buffer],
+            "aauth_fairplay_account_content_key": [handle, data, size, buffer],
+            "aauth_fairplay_account_extract_recipe": [handle, data, size, buffer],
+            "aauth_fairplay_account_synthesize_sinf": [
+                handle, data, size, data, size, data, size, c.c_uint64, c.c_uint32, text, buffer
+            ],
+            "aauth_fairplay_decrypt_ipa": [text, text, handle, data, size, buffer],
+            "aauth_fairplay_rebind_ipa": [text, text, handle, handle, c.c_uint32, buffer],
+            "aauth_fairplay_verify_signature_preservation": [text, text, buffer],
             "aauth_testflight_client_create": [data, size, options, text, result],
             "aauth_testflight_client_from_store_cookies": [data, size, options, text, result],
             "aauth_testflight_client_save": [handle, text],
@@ -257,8 +275,12 @@ class Library:
             "aauth_testflight_client_catalog": [handle, buffer],
             "aauth_testflight_client_install_metadata": [handle, text, buffer],
             "aauth_testflight_client_download_ipa": [handle, text, text, c.c_int, buffer],
+            "aauth_testflight_client_download_decrypted": [handle, text, text, handle, buffer],
             "aauth_appstore_ios_client_create": [data, size, options, text, result],
             "aauth_appstore_ios_client_download_ipa": [handle, c.c_uint64, text, c.c_int, buffer],
+            "aauth_appstore_ios_client_set_fairplay_account": [handle, handle],
+            "aauth_appstore_ios_client_download_decrypted": [handle, c.c_uint64, text, handle, buffer],
+            "aauth_appstore_ios_client_download_signed": [handle, c.c_uint64, text, handle, buffer],
             "aauth_appstore_mac_client_create": [handle, text, text, options, headers, text, result],
             "aauth_appstore_mac_client_download": [handle, c.c_uint64, text, c.c_int, buffer],
             "aauth_generate_kbsync": [c.c_uint64, data, size, data, size, buffer],
@@ -275,6 +297,7 @@ class Library:
             bind(name, arguments, optional=True)
         for kind in ("store", "testflight", "appstore_ios", "appstore_mac"):
             bind(f"aauth_{kind}_client_free", [handle], None, optional=True)
+        bind("aauth_fairplay_account_free", [handle], None, optional=True)
         for kind in ("testflight", "appstore_ios", "appstore_mac"):
             bind(f"aauth_{kind}_client_set_download_transport", [handle, _Download, handle], optional=True)
         bind("aauth_store_transport_free", [handle], None, optional=True)

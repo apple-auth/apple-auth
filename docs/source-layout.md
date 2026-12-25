@@ -12,6 +12,7 @@ and data stay under `src`; modules include them from that source root.
 | `src/archive` | IPA/ZIP and Mach-O inspection and normalization |
 | `src/appstore` | iOS/macOS Store clients and XAR/package validation |
 | `src/testflight` | TestFlight sessions, catalog and download orchestration |
+| `src/fairplay` | Authenticated keybag/SIDB import, SINF handling and IPA decrypt/rebind |
 | `src/crypto` | Shared cryptographic backend |
 | `src/api` | C entry points |
 
@@ -34,10 +35,12 @@ downloads and their dependencies.
 ## Fixed data
 
 Algorithm tables, fixed keys, masks, profiles and arithmetic coefficients belong
-in private `data` headers, following `src/adi/data`. Store and SAP decode them
+in private `data` headers, following `src/adi/data`. Store, SAP and FairPlay
+decode them
 with the common `src/data_mask.hpp` helper. TestFlight's fixed request salt follows
 the same convention in `src/testflight/data`. Shared Store client profiles live
-in `src/client/data`; App Store request data lives in `src/appstore/data`.
+in `src/client/data`; App Store request data lives in `src/appstore/data`, and
+FairPlay's imported fixed tables live in `src/fairplay/data`.
 
 Use `tools/mask_constants.py` to encode new integer data. Choose the element width
 explicitly (`--bits 8`, `16` or `32`) and keep the seed with its encoded initializer.

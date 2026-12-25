@@ -1,5 +1,6 @@
 #pragma once
 #include <apple_auth/client.hpp>
+#include <apple_auth/fairplay.hpp>
 #include <apple_auth/store_core.hpp>
 
 namespace apple_auth {
@@ -13,6 +14,11 @@ struct TestFlightDownload {
     TestFlightArchiveInfo archive;
     std::uint64_t downloaded_bytes{};
     std::filesystem::path artifacts;
+};
+
+struct TestFlightDecryptedDownload {
+    TestFlightDownload download;
+    FairPlayDecryptResult decryption;
 };
 
 struct TestFlightOptions {
@@ -63,6 +69,10 @@ class TestFlightClient {
     APPLE_AUTH_CLIENT_EXPORT TestFlightDownload download(const std::string& bundle,
                                                          const std::filesystem::path& output,
                                                          bool include_sinf = true);
+    APPLE_AUTH_CLIENT_EXPORT TestFlightDecryptedDownload
+    download_decrypted(const std::string& bundle,
+                       const std::filesystem::path& output,
+                       const FairPlayAccount& account);
 
   private:
     struct Impl;

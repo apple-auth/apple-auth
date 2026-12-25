@@ -14,6 +14,8 @@ curl/Schannel.
 | Configurator password → Mac SAP1 → 2FA → iOS Store session | `StoreClient` with `StoreProtocol::configurator`, then `login()` |
 | Mac Store session → new TF session → iOS catalog → encrypted IPA | `TestFlightClient::from_store_session()` and `download()` |
 | Configurator session → ordinary iOS catalog / encrypted IPA | `AppStoreIosClient(session, country)` |
+| Mac Accounts session → machine authorization → imported FairPlay account | `authorize_fairplay(client, session)` |
+| App Store or TestFlight download → decrypted IPA | `download_decrypted(..., account)` |
 | Mac Store session → macOS catalog / original asset / checked package | `AppStoreMacClient(session, store_directory, country)` |
 | Explicit free-app license acquisition | `AppStoreIosClient::acquire_free()` |
 | Fresh hardware6/hardware20 kbSync and TestFlight transport removal | `generate_kbsync()` and `TestFlightTransport` |
@@ -159,8 +161,11 @@ SAP setup, signatures, fresh kbSync and dpInfo processing are implemented in C++
 `ClientOptions::sap_entropy` optionally supplies explicit entropy for reproducible
 offline comparisons; normal operation uses a fresh SDK CSPRNG value.
 
-Both download paths preserve FairPlay content encryption. The SDK does not
-include iOS SAP, credential extraction or content decryption.
+Regular `download()` calls preserve FairPlay content encryption. Download-enabled
+builds also provide machine authorization, authenticated keybag/SIDB import and
+`download_decrypted()` for App Store and TestFlight. The authorization must use a
+Mac Accounts Store session and the exact fresh transaction-2 kbSync generated for
+that request; no saved kbSync or manual model-key injection is required.
 
 macOS Store delivery assets can also be fetched from the Mac session, using
 `apple-auth-appstore --mac`. [Mac commands and output format](appstore.md#macos-app-store).

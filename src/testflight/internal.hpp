@@ -33,6 +33,10 @@ class Engine {
         return hardware_;
     }
 
+    std::uint64_t dsid() const noexcept {
+        return numeric_dsid_;
+    }
+
   private:
     Json request(unsigned version, const std::string& resource, const Json* body = nullptr);
     std::string find_app(const std::string& bundle);

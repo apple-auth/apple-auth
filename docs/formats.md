@@ -59,7 +59,7 @@ binding randomly when creating a device.
 | `hardware_hash` | 20-byte local profile binding encoded as 40 hex characters. |
 | `local_user_hash` | Value of `X-Apple-I-MD-LU`: Base64 of the device ID text for Mac/iPhone; a 64-character hex value for the other presets. |
 | `mac_device` / `iphone_device` | Model, OS version and build for the selected Apple device preset. |
-| `serial_number` | Optional user-supplied serial number. Omitted when unspecified. |
+| `serial_number` | Synthetic 10-character serial generated automatically for new Mac/iPhone identities when unspecified (Apple GrandSlam rejects Mac/iPhone requests without `X-Apple-I-SRL-NO` with `-29004`), or a user-supplied serial. Omitted by default on Windows/Android or when explicitly set to `""`/`"0"`. |
 | `routing_info` | Server-provided `X-Apple-I-MD-RINFO`, saved after provisioning. |
 
 `hardware_hash` is the client's synthetic binding value. It is generated separately

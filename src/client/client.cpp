@@ -156,6 +156,17 @@ std::string device_uuid() {
            value.substr(16, 4) + "-" + value.substr(20);
 }
 
+std::string generate_apple_serial() {
+    constexpr char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const auto data = random_bytes(10);
+    std::string serial;
+    serial.reserve(data.size());
+    for (const auto byte : data) {
+        serial.push_back(alphabet[byte & 31]);
+    }
+    return serial;
+}
+
 std::string utc_time(std::int64_t seconds) {
     const auto timestamp = static_cast<std::time_t>(seconds);
     std::tm value{};
@@ -357,7 +368,11 @@ struct Client::Impl {
         }
         const auto& local_user = identity.at("local_user_hash").get_ref<const std::string&>();
         const auto saved_serial = normalize_serial(identity.value("serial_number", std::string()));
-        serial_number = normalize_serial(options.serial_number.value_or(saved_serial));
+        if (new_identity && !options.serial_number.has_value() && (mac || iphone)) {
+            serial_number = generate_apple_serial();
+        } else {
+            serial_number = normalize_serial(options.serial_number.value_or(saved_serial));
+        }
         netdetail::require(new_identity || uppercase(serial_number) == uppercase(saved_serial),
                            "Serial number differs from saved identity; use a new state directory");
         if (!new_identity) {

@@ -102,7 +102,7 @@ typedef struct aauth_client_config {
     aauth_device_platform platform;
     const aauth_mac_device* mac_device;
     const aauth_iphone_device* iphone_device;
-    const char* serial_number; // NULL reuses the saved serial; empty/"0" means absent.
+    const char* serial_number; // NULL reuses saved serial (or generates one for new Mac/iPhone); empty/"0" omits it.
     const aauth_device_headers* headers;
     const char* headers_json; // Optional JSON object of string header overrides.
     const uint8_t* state;

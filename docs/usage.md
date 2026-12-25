@@ -298,9 +298,13 @@ own connection and certificate policies.
 The `apple-auth` CLI accepts `--user-agent`, `--client-info` and repeated
 `--header 'Name: value'` arguments.
 
-Serial numbers are optional for all GrandSlam profiles and are never read from
-the host. Unless explicitly supplied, they are omitted from requests, and
-Python/Swift device info reports `None`/`nil`.
+Serial numbers are never read from the host. For new `mac` and `iphone`
+identities, the SDK intentionally generates a random 10-character synthetic
+serial number when `serial_number` is unspecified — Apple's GrandSlam `init`
+rejects Mac/iPhone requests without `X-Apple-I-SRL-NO` with code `-29004`.
+New `windows` and `android` identities still omit it by default, and passing
+`""` or `"0"` explicitly omits it on any platform (Python/Swift device info
+then reports `None`/`nil`).
 Custom serials preserve case and accept up to 32 ASCII letters, digits or hyphens.
 
 ```python

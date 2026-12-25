@@ -234,8 +234,10 @@ When changing the OS version, supply its matching build; omitting both reuses sa
 metadata or the default for a new identity. Reopening the same directory may
 update the OS version/build while preserving model, platform, serial, device ID,
 hardware binding, provisioning and account sessions. Close the previous instance
-before reopening. Serial numbers are optional, omitted by default and never taken
-from the host.
+before reopening. Serial numbers are never taken from the host; new `mac` and
+`iphone` identities intentionally generate a random 10-character synthetic
+serial when unspecified because Apple GrandSlam rejects Mac/iPhone `init`
+without `X-Apple-I-SRL-NO` (`-29004`). Pass `""` or `"0"` to omit it explicitly.
 
 ```python
 # Update only OS metadata for an existing identity, without provisioning again.
@@ -1199,7 +1201,7 @@ synthetic IDs and mock responses do not authenticate an account.
 | `model` | `None` | Mac/iPhone model, e.g. `"MacBookAir10,1"`; use `"iPhone12,1"` with the iPhone preset. |
 | `os_version` | `None` | Generic constructor name; factory aliases are `macos="14.4.1"` and `ios="17.4.1"`. |
 | `os_build` | `None` | Generic constructor name; factory alias is `build="23E224"` (Mac) or `"21E236"` (iPhone). Supply a matching build when selecting a different OS version. |
-| `serial_number` | `None` | Optional explicit serial, e.g. `"DEMO-MAC-001"`; up to 32 ASCII letters/digits/hyphens. New devices omit it by default. |
+| `serial_number` | `None` | Optional explicit serial, e.g. `"DEMO-MAC-001"`; up to 32 ASCII letters/digits/hyphens. When `None`, new `mac`/`iphone` devices intentionally generate a random 10-character serial (required by Apple GrandSlam to avoid `-29004`); new `windows`/`android` devices omit it. Pass `""` or `"0"` to force omission. |
 | `user_agent` | `None` | `"MyClient/1.0"`; sets the device-profile `User-Agent`. Protocol-specific profiles can replace it; `headers` takes final priority. |
 | `client_info` | `None` | Device description for `X-MMe-Client-Info`; omit to use the preset. |
 | `headers` | `None` | String dictionary such as `{"Accept-Language": "pl-PL"}`; restrictions and precedence are described above. |
@@ -1731,7 +1733,7 @@ profile. Defaults and all configurable fields:
 | `device_platform` | `DevicePlatform::automatic` | Saved identity or new Windows identity. |
 | `mac_device` | Empty fields | `MacDevice{model, macos_version, macos_build}`. |
 | `iphone_device` | Empty fields | `IPhoneDevice{model, ios_version, ios_build}`; use only with the iPhone preset. |
-| `serial_number` | `std::nullopt` | Reuse saved serial; new identities omit it. Explicit empty/`"0"` means absent. |
+| `serial_number` | `std::nullopt` | Reuse saved serial; new `mac`/`iphone` identities intentionally generate a random 10-character serial (to avoid GrandSlam `-29004`), while `windows`/`android` omit it. Explicit empty/`"0"` means absent. |
 | `sap_entropy` | Empty | SDK CSPRNG; optional callable returning `SapEntropy` for offline comparisons. This callback is a C++ option, not a Python/Swift constructor argument. |
 | `user_agent`, `client_info` | Empty | Device-profile shortcuts for User-Agent and Client-Info; protocol-specific profiles can replace them. |
 | `headers` | Empty map | Explicit global string header overrides, applied after device and protocol defaults. |
@@ -1878,7 +1880,7 @@ consumers against the current headers and native library.
 | `options` | `NULL`: built-in HTTPS/system clock, no observer. |
 | `platform` | `AAUTH_DEVICE_AUTOMATIC`: saved preset, or Windows for a new identity. |
 | `mac_device`, `iphone_device` | Optional metadata pointers; empty fields reuse saved/default values. |
-| `serial_number` | `NULL`: reuse saved value; new identities omit it. Empty/`"0"` means absent. |
+| `serial_number` | `NULL`: reuse saved value; new `mac`/`iphone` identities generate a random 10-character serial (to avoid GrandSlam `-29004`), `windows`/`android` omit it. Empty/`"0"` means absent. |
 | `headers` | Optional `aauth_device_headers` shortcuts for user agent/client info. |
 | `headers_json` | Optional JSON string map; explicit fields override defaults. |
 | `state`, `state_size` | Optional plaintext snapshot bytes to restore into RAM; cannot be combined with `directory`. Empty snapshots are invalid. |

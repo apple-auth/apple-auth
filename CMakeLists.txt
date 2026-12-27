@@ -35,11 +35,17 @@ find_package(MbedTLS 2.28 REQUIRED)
 
 # Give identically named sources unique translation-unit filenames so static archives
 # and Apple libtool do not emit duplicate member warnings while preserving repo paths.
+# Copy instead of #include so GCC still treats each file as a main translation unit.
 function(apple_auth_unique_source out_var source_path unique_name)
-    set(_apple_auth_tu_source "${CMAKE_CURRENT_SOURCE_DIR}/${source_path}")
-    set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/generated_tu/${unique_name}")
-    file(CONFIGURE OUTPUT "${wrapper}" CONTENT "#include \"@_apple_auth_tu_source@\"\n" @ONLY)
-    set(${out_var} "${wrapper}" PARENT_SCOPE)
+    set(src "${CMAKE_CURRENT_SOURCE_DIR}/${source_path}")
+    set(dst "${CMAKE_CURRENT_BINARY_DIR}/generated_tu/${unique_name}")
+    add_custom_command(
+        OUTPUT "${dst}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated_tu"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${src}" "${dst}"
+        DEPENDS "${src}"
+        VERBATIM)
+    set(${out_var} "${dst}" PARENT_SCOPE)
 endfunction()
 
 apple_auth_unique_source(apple_auth_store_core src/store/core.cpp store_core.cpp)

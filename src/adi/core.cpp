@@ -178,6 +178,7 @@ bool platform_matches_secondary(ProfilePlatform platform, std::size_t secondary_
     case ProfilePlatform::mac:
         return secondary_size == 400;
     case ProfilePlatform::windows:
+    case ProfilePlatform::iphone:
         return secondary_size == 208;
     case ProfilePlatform::android:
         return secondary_size == 384;
@@ -244,6 +245,9 @@ struct Profile::Impl {
             } else if (platform == ProfilePlatform::android) {
                 key = detail::decode_android_device_key(
                     std::span<const std::uint8_t, 384>(state.secondary.data(), 384));
+            } else if (platform == ProfilePlatform::iphone) {
+                key = detail::decode_ios_device_key(
+                    std::span<const std::uint8_t, 208>(state.secondary.data(), 208));
             } else {
                 key = detail::decode_gsa_device_key(
                     std::span<const std::uint8_t, 208>(state.secondary.data(), 208),
@@ -304,6 +308,9 @@ Block Profile::otp(std::uint32_t counter) const {
     }
     if (platform() == ProfilePlatform::android) {
         return detail::generate_android_otp(impl_->seed, counter, impl_->key);
+    }
+    if (platform() == ProfilePlatform::iphone) {
+        return detail::generate_ios_otp(impl_->seed, counter, impl_->key);
     }
     return kind() == ProfileKind::grandslam
                ? detail::generate_gsa_otp(impl_->seed, counter, impl_->key)

@@ -70,10 +70,17 @@ Headers authentication_headers(const std::function<Headers()>& fresh_headers,
 }
 
 Json client_data(const Headers& headers) {
+    const auto* locale_header =
+        !headers.contains("X-Apple-Locale") && headers.contains("X-Apple-I-Locale")
+            ? "X-Apple-I-Locale"
+            : "X-Apple-Locale";
+    const auto locale_it = headers.find(locale_header);
+    const std::string locale =
+        (locale_it != headers.end() && !locale_it->second.empty()) ? locale_it->second : "en_US";
     Json data = {
         {"bootstrap", true},
         {"icscrec", true},
-        {"loc", headers.contains("X-Apple-Locale") ? headers.at("X-Apple-Locale") : "en_US"},
+        {"loc", locale},
         {"pbe", false},
         {"prkgen", true},
         {"svct", "iCloud"}};
@@ -85,7 +92,7 @@ Json client_data(const Headers& headers) {
                             "X-MMe-Client-Info",
                             "X-Apple-I-Client-Time",
                             "X-Apple-I-TimeZone",
-                            "X-Apple-Locale"}) {
+                            locale_header}) {
         data[key] = headers.contains(key) ? headers.at(key) : "";
     }
     const auto serial = headers.find("X-Apple-I-SRL-NO");

@@ -133,8 +133,12 @@ come from the compiled protocol parameters. The records occur in this order:
 | `option` | `4`, optional | Protocol option retained with the profile. |
 | `extra_data` | `8` | Additional protocol bytes retained with the profile. |
 
-For GrandSlam, `secondary` contains 400 bytes for Mac/iPhone ADI, 208 for Windows,
-or 384 for Android. Store profiles use 272 bytes. These layouts select the
+For GrandSlam, `secondary` contains 400 bytes for Mac, 208 for Windows/iPhone,
+or 384 for Android. Store profiles use 272 bytes. Because Windows and iPhone
+share the 208-byte size, iPhone profiles provisioned by this library record `3`
+in the optional `option` record while Mac, Windows and Android omit it. Profiles
+without `option` can still be imported as iPhone by passing `ProfilePlatform::iphone`
+(or `AAUTH_ADI_PLATFORM_IPHONE` in C) explicitly. These layouts select the
 corresponding key decoder and OTP algorithm.
 
 Implementation: [container and body encoding](../src/adi/state.cpp),
@@ -151,7 +155,7 @@ The loaded profile produces a 16-byte OTP using a time counter of
 | Format version (`u32`) | `5` | `4` |
 | OTP length (`u32`) | `16` | `16` |
 | OTP bytes | `16` bytes | `16` bytes |
-| ADI platform trailer (`u32`) | Mac/iPhone `1`, Windows `2`, Android `4` | Absent |
+| ADI platform trailer (`u32`) | Mac `1`, Windows `2`, iPhone `3`, Android `4` | Absent |
 | Total binary length | `28` bytes | `24` bytes |
 
 GrandSlam sends the Base64 envelope as `X-Apple-I-MD` and the Base64 60-byte

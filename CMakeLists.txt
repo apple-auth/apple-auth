@@ -58,6 +58,7 @@ add_library(apple_auth
     src/adi/otp.cpp
     src/adi/mac.cpp
     src/adi/android.cpp
+    src/adi/ios.cpp
     src/adi/parameters.cpp
     src/adi/provisioning.cpp
     src/adi/provisioning/mixer.cpp

@@ -164,6 +164,7 @@ class AsyncDevice:
     def iphone(cls, state: str | os.PathLike | None = None, *, model: str | None = None,
                ios: str | None = None, build: str | None = None,
                serial_number: str | None = None, **options) -> AsyncDevice:
+        """Create/reopen an iPhone identity backed by native iOS ADI (platform 3)."""
         return cls(state, platform="iphone", model=model, os_version=ios, os_build=build,
                    serial_number=serial_number, **options)
 

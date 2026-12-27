@@ -67,13 +67,13 @@ serial number.
 | Preset | ADI backend / platform ID | Identity sent to Apple |
 | --- | --- | --- |
 | Mac | Mac / `1` | Configurable Mac model, macOS version and build |
-| iPhone | Mac / `1` | Configurable iPhone model, iOS version and build |
+| iPhone | iPhone / `3` | Configurable iPhone model, iOS version and build |
 | Windows | Windows / `2` | Windows/iCloud profile |
 | Android | Android / `4` | Android/Apple Music profile |
 
-The iPhone preset is experimental: successful server login has been observed,
-but the native iOS ADI implementation has not been investigated. It uses Mac ADI
-and is not recommended for use. ADI platform IDs differ from the C/C++ device
+The iPhone preset uses native iOS ADI (`platform 3`) and sends `X-Apple-I-Locale`
+instead of `X-Apple-Locale`; legacy iPhone directories provisioned with Mac ADI
+require a new state directory. ADI platform IDs differ from the C/C++ device
 preset enum values. In C++, `DevicePlatform::automatic` reuses saved settings
 and selects Windows for a new identity; Swift's `Device` initializer defaults
 to Mac. Choose an explicit preset for new devices.
@@ -2038,7 +2038,7 @@ They are separate from ordinary persistent `Device`/`Client` workflows.
 | `Profile::export_file` | `(hardware_binding20, filename, encoding=FileEncoding::random())`; imported/exported binding and filename must match the intended profile. |
 | `FileEncoding` | `version=3`, `prefix: Bytes`, `iv: Block` (16 bytes). `FileEncoding::random()` fills a fresh 32-byte prefix/16-byte IV. Raw aggregate construction does not fill randomness. Supported container versions are `1` and `3`. |
 | `ProvisioningEntropy` | `selector: Bytes`, `body: array<84>`, `nonce: Block`; `random()` fills all of them (default selector: 32 bytes). Explicit values are for offline comparisons. |
-| `ProvisioningSession` | `(challenge, hardware_binding20, uint32_unix_seconds, entropy=random())` defaults to Windows GrandSlam; overloads take `ProfilePlatform` (`mac`, `windows`, `android`) **or** `ProfileKind` (`store`, `grandslam`) before entropy. |
+| `ProvisioningSession` | `(challenge, hardware_binding20, uint32_unix_seconds, entropy=random())` defaults to Windows GrandSlam; overloads take `ProfilePlatform` (`mac`, `windows`, `iphone`, `android`) **or** `ProfileKind` (`store`, `grandslam`) before entropy. |
 | Provisioning completion | `request()` returns CPIM bytes; `finish(ptm_bytes, trust_key16)` returns a profile for this same exchange. |
 | `SapEntropy` | `initial: array<104>`, `profile: array<33>`, `certificate: array<78>`; `random()` fills them and makes certificate bytes nonzero. |
 | `SapSession` | `(certificate_bytes, entropy=random())` defaults to Android; `(certificate_bytes, SapPlatform::macos, entropy)` selects Mac SAP1. Android is `SapPlatform::android`. |
@@ -2115,7 +2115,7 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 | Profile import/kind/platform | `aauth_profile_import(file, file_size, hardware, "adi.pb", &profile)`; `aauth_profile_import_for_platform(file, file_size, hardware, "adi.pb", platform, &profile)`; `aauth_profile_kind(profile, &kind)`; `aauth_profile_platform(profile, &platform)` |
 | Machine ID / OTP | `aauth_profile_machine_id(profile, machine_id, 60)`; `aauth_profile_otp(profile, counter, otp, 16)` |
 | Profile export | `aauth_profile_export(profile, hardware, "adi.pb", 3, prefix, prefix_size, iv16, output, capacity, &written)` |
-| Provisioning begin | `aauth_provisioning_begin(...)` (Windows default) or `aauth_provisioning_begin_for_platform(challenge, challenge_size, hardware, unix_seconds, platform, NULL, 0, NULL, NULL, &provisioning)` where `platform` is an `aauth_adi_platform` value (`AAUTH_ADI_PLATFORM_AUTO`/`MAC`/`WINDOWS`/`ANDROID`). Explicit comparison inputs replace `NULL,0,NULL,NULL` with `selector,selector_size,body_entropy84,nonce16`. |
+| Provisioning begin | `aauth_provisioning_begin(...)` (Windows default) or `aauth_provisioning_begin_for_platform(challenge, challenge_size, hardware, unix_seconds, platform, NULL, 0, NULL, NULL, &provisioning)` where `platform` is an `aauth_adi_platform` value (`AAUTH_ADI_PLATFORM_AUTO`/`MAC`/`WINDOWS`/`IPHONE`/`ANDROID`). Explicit comparison inputs replace `NULL,0,NULL,NULL` with `selector,selector_size,body_entropy84,nonce16`. |
 | Provisioning request/finish | `aauth_provisioning_request(provisioning, output, capacity, &written)`; `aauth_provisioning_finish(provisioning, ptm, ptm_size, trust_key16, &profile)` |
 | SRP create/public key | `aauth_srp_create(NULL, 0, &srp)` uses randomness; explicit `secret,secret_size` is for comparisons. `aauth_srp_public_key(srp, output, capacity, &written)` |
 | SRP complete/client proof | `aauth_srp_complete(srp, user, password, salt, salt_size, server_key, server_size, iterations, "s2k", &proof)`; `aauth_srp_client_proof(proof, output, capacity, &written)` |
@@ -2123,9 +2123,9 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 | Cleanup/error/version | `aauth_profile_free(profile)`, `aauth_provisioning_free(provisioning)`, `aauth_srp_free(srp)`, `aauth_srp_proof_free(proof)`, `aauth_last_error()`, `aauth_version()` |
 
 The low-level C `aauth_provisioning_begin` uses the default Windows GrandSlam
-platform; use `aauth_provisioning_begin_for_platform` to select Mac or Android
-directly from C (Store provisioning remains available through the client API and
-C++ overloads). For functions taking `written`, query with `output=NULL`,
+platform; use `aauth_provisioning_begin_for_platform` to select Mac, iPhone or
+Android directly from C (Store provisioning remains available through the client
+API and C++ overloads). For functions taking `written`, query with `output=NULL`,
 `capacity=0`, allocate `written` bytes yourself, then call again. For example:
 
 ```c
@@ -2184,8 +2184,9 @@ apple-auth login cli-mac credentials.txt --device mac
 apple_auth_otp cli-mac/adi.pb ORIGINAL_ADI_BINDING_AS_40_HEX_DIGITS
 ```
 
-`--device` accepts `windows|mac|iphone|android`. The CLI has no iPhone OS/model
-or serial flag; use the SDK APIs for these settings. Repeated `--header` options
+`--device` accepts `windows|mac|iphone|android`. The iPhone preset accepts
+`--iphone-model`, `--ios-version` and `--ios-build`; the Mac preset has analogous
+`--mac-model`, `--macos-version` and `--macos-build` flags. Repeated `--header` options
 add overrides. The OTP utility's hardware input is the original ADI binding, not
 TF hardware20. `apple-auth`, `apple-auth-store`, `apple-auth-testflight` and
 `apple-auth-appstore` expose `--help`.

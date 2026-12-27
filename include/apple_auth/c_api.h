@@ -30,6 +30,7 @@ typedef enum aauth_adi_platform {
     AAUTH_ADI_PLATFORM_AUTO = 0,
     AAUTH_ADI_PLATFORM_MAC = 1,
     AAUTH_ADI_PLATFORM_WINDOWS = 2,
+    AAUTH_ADI_PLATFORM_IPHONE = 3,
     AAUTH_ADI_PLATFORM_ANDROID = 4
 } aauth_adi_platform;
 

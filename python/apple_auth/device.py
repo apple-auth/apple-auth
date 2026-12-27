@@ -110,7 +110,7 @@ class Device:
     def iphone(cls, state: str | os.PathLike | None = None, *, model: str | None = None,
                ios: str | None = None, build: str | None = None,
                serial_number: str | None = None, **options) -> Device:
-        """Create/reopen an iPhone identity backed by Mac ADI (platform 1)."""
+        """Create/reopen an iPhone identity backed by native iOS ADI (platform 3)."""
         return cls(state, platform="iphone", model=model, os_version=ios, os_build=build,
                    serial_number=serial_number, **options)
 

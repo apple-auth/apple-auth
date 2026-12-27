@@ -45,8 +45,9 @@ enum class ProfileKind {
 };
 
 enum class ProfilePlatform : std::uint32_t {
-    mac = 1, // Shared by Mac and iPhone device profiles.
+    mac = 1,
     windows = 2,
+    iphone = 3,
     android = 4
 };
 

@@ -15,10 +15,14 @@ apple_auth::ProfilePlatform parse_platform(const std::string& name) {
     if (name == "windows") {
         return apple_auth::ProfilePlatform::windows;
     }
+    if (name == "iphone") {
+        return apple_auth::ProfilePlatform::iphone;
+    }
     if (name == "android") {
         return apple_auth::ProfilePlatform::android;
     }
-    throw std::runtime_error("Unsupported --platform value; expected mac, windows or android");
+    throw std::runtime_error(
+        "Unsupported --platform value; expected mac, windows, iphone or android");
 }
 
 } // namespace
@@ -30,7 +34,7 @@ int main(int argc, char** argv) {
             platform = parse_platform(argv[4]);
         } else if (argc != 3) {
             std::cerr << "Usage: apple_auth_otp PROFILE_FILE HARDWARE_HEX"
-                         " [--platform mac|windows|android]\n";
+                         " [--platform mac|windows|iphone|android]\n";
             return 2;
         }
         const std::string hex = argv[2];

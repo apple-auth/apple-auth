@@ -571,7 +571,7 @@ begin_provisioning_profile(std::span<const std::uint8_t> spim,
                            const ProvisioningRequestParameters& request_parameters,
                            const AesBlock& authentication_key,
                            std::uint32_t platform) {
-    if (platform != 1 && platform != 2 && platform != 4) {
+    if (platform != 1 && platform != 2 && platform != 3 && platform != 4) {
         throw std::invalid_argument("Unsupported ADI provisioning platform");
     }
     if (!verify_provisioning_profile_challenge(spim, authentication_key)) {
@@ -595,7 +595,7 @@ StateBody make_provisioned_profile(std::span<const std::uint8_t, 160> start_body
     };
     const auto platform = word(start_body, 144);
     const std::size_t secondary_size = platform == 1 ? 400 : platform == 4 ? 384 : 208;
-    if ((platform != 1 && platform != 2 && platform != 4) ||
+    if ((platform != 1 && platform != 2 && platform != 3 && platform != 4) ||
         payload.size() != secondary_size + 48 || word(start_body, 0) != 32 ||
         word(start_body, 36) != 32 ||
         read_state_body_integer(start_body.subspan(132, 8)) != UINT64_MAX - 1 ||
@@ -611,6 +611,12 @@ StateBody make_provisioned_profile(std::span<const std::uint8_t, 160> start_body
     }
     StateBody profile{};
     profile.profile = UINT64_MAX - 1;
+    // Windows (2) and iPhone (3) both use a 208-byte secondary. Record platform 3
+    // in the optional option record so iPhone profiles stay self-describing on
+    // reload without changing the serialized StateBody of other platforms.
+    if (platform == 3) {
+        profile.option = platform;
+    }
     std::copy_n(start_body.begin() + 72, profile.profile_data.size(), profile.profile_data.begin());
     std::copy_n(
         start_body.begin() + 4, profile.encrypted_seed.size(), profile.encrypted_seed.begin());

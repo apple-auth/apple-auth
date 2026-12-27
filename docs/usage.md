@@ -192,8 +192,8 @@ When selecting a different OS version, supply its matching build explicitly.
 Omit both to reuse the saved OS or the default for a new device.
 Omit `state` to allocate a local directory.
 Use context managers; serialize synchronous operations on each device.
-`Device.iphone()` accepts `model`, `ios`, `build` and `serial_number` and keeps
-Mac ADI for provisioning. Supply the iOS build when changing the OS version.
+`Device.iphone()` accepts `model`, `ios`, `build` and `serial_number` and uses
+the native iOS ADI profile. Supply the iOS build when changing the OS version.
 `Device.open("my-iphone", os_version="17.5", os_build="21F79")` detects the saved
 iPhone preset before routing OS options. The same applies to `AsyncDevice` and
 `Device.memory(initial_state=iphone_snapshot, ...)`, including encrypted snapshots
@@ -368,17 +368,17 @@ works on Windows or Linux. Building for iOS does not import system accounts.
 | Preset | GrandSlam ADI backend / platform ID | Device description |
 | --- | --- | --- |
 | `mac` | Mac / `1` | Mac identity; configurable model, macOS version and build. |
-| `iphone` | Mac / `1` | iPhone identity; configurable model, iOS version and build. Uses Mac provisioning and OTP. |
+| `iphone` | iPhone / `3` | iPhone identity; configurable model, iOS version and build. Trusted-device 2FA verified; SMS verification untested. |
 | `windows` | Windows / `2` | Windows/iCloud identity. |
 | `android` | Android / `4` | Android/Apple Music identity. Trusted-device 2FA verified; SMS verification untested. |
 
 ADI platform IDs and C/C++ device preset values (`DevicePlatform` /
-`AAUTH_DEVICE_*`) use separate numbering. Mac, Windows and Android ADI have been
-verified against their original implementations.
+`AAUTH_DEVICE_*`) use separate numbering. Mac, Windows, iPhone and Android ADI
+have been verified against their original implementations.
 
-The iPhone preset has been tested successfully with Apple's servers, but native
-iOS ADI has not been investigated. It uses Mac ADI with iPhone Client-Info and
-remains experimental and not recommended for use.
+The iPhone preset uses native iOS ADI (`platform 3`) and sends `X-Apple-I-Locale`
+instead of `X-Apple-Locale`. Legacy iPhone state directories provisioned with Mac
+ADI require a new state directory.
 
 ## State & protocol limits
 

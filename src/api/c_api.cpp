@@ -233,6 +233,9 @@ aauth_status aauth_profile_import_for_platform(const std::uint8_t* file,
         case AAUTH_ADI_PLATFORM_WINDOWS:
             selected = ProfilePlatform::windows;
             break;
+        case AAUTH_ADI_PLATFORM_IPHONE:
+            selected = ProfilePlatform::iphone;
+            break;
         case AAUTH_ADI_PLATFORM_ANDROID:
             selected = ProfilePlatform::android;
             break;
@@ -341,6 +344,9 @@ aauth_status aauth_provisioning_begin_for_platform(const std::uint8_t* challenge
             break;
         case AAUTH_ADI_PLATFORM_MAC:
             selected = ProfilePlatform::mac;
+            break;
+        case AAUTH_ADI_PLATFORM_IPHONE:
+            selected = ProfilePlatform::iphone;
             break;
         case AAUTH_ADI_PLATFORM_ANDROID:
             selected = ProfilePlatform::android;

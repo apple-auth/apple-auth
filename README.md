@@ -51,11 +51,6 @@ Session encryption is optional: pass `encryption_key=key` to `Device` for encryp
 automatic saves, or to session `save()` / `serialize()` methods. Swift uses
 `encryptionKey`. [Serialization and AES-256-GCM storage](docs/session-storage.md).
 
-> [!WARNING]
-> iPhone login uses Mac ADI and has been tested successfully with Apple's servers.
-> The iOS ADI implementation itself has not been investigated or compared with Mac ADI.
-> This login mode is experimental and not recommended for use.
-
 See [device presets and ADI backends](docs/usage.md#platforms) for platform details.
 
 ## Swift
@@ -74,7 +69,7 @@ let developer = try await device.developerSession(account: account)
 ```
 
 `requestCode` is your async UI callback. Provisioning and persistence are automatic.
-The iPhone preset uses Mac ADI (`platform 1`).
+The iPhone preset uses the native iOS ADI platform (`3`).
 See [Swift integration](docs/usage.md#swift) for SMS, session headers and custom transports.
 
 ## Build

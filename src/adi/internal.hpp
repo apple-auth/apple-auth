@@ -313,10 +313,14 @@ AesBlock decode_gsa_device_key(std::span<const std::uint8_t, 208> opaque_state,
 
 AesBlock decode_mac_device_key(std::span<const std::uint8_t, 400> opaque_state);
 AesBlock decode_android_device_key(std::span<const std::uint8_t, 384> opaque_state);
+AesBlock decode_ios_device_key(std::span<const std::uint8_t, 208> opaque_state);
 AesBlock generate_android_otp(std::span<const std::uint8_t, 32> seed,
                               std::uint32_t counter,
                               std::span<const std::uint8_t, 16> device_key);
 AesBlock generate_mac_otp(std::span<const std::uint8_t, 32> seed,
+                          std::uint32_t counter,
+                          std::span<const std::uint8_t, 16> device_key);
+AesBlock generate_ios_otp(std::span<const std::uint8_t, 32> seed,
                           std::uint32_t counter,
                           std::span<const std::uint8_t, 16> device_key);
 

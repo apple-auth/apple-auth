@@ -9,6 +9,8 @@ void usage() {
                  "Options: --device windows|mac|iphone|android\n"
                  "         --mac-model MacBookAir10,1 --macos-version 14.4.1\n"
                  "         --macos-build 23E224 (required when changing macOS version)\n"
+                 "         --iphone-model iPhone15,2 --ios-version 18.3.1\n"
+                 "         --ios-build 22D72 (required when changing iOS version)\n"
                  "         --user-agent AGENT --client-info INFO\n"
                  "         --header 'Name: value' (repeatable)\n"
                  "Credentials file: Apple ID on line one, password on line two.\n";
@@ -47,6 +49,12 @@ apple_auth::ClientOptions parse_options(int argc, char** argv, int first) {
             options.mac_device.macos_version = value;
         } else if (flag == "--macos-build") {
             options.mac_device.macos_build = value;
+        } else if (flag == "--iphone-model") {
+            options.iphone_device.model = value;
+        } else if (flag == "--ios-version") {
+            options.iphone_device.ios_version = value;
+        } else if (flag == "--ios-build") {
+            options.iphone_device.ios_build = value;
         } else if (flag == "--user-agent") {
             options.user_agent = value;
         } else if (flag == "--client-info") {
@@ -87,6 +95,11 @@ int main(int argc, char** argv) {
             const auto device = client.mac_device();
             std::cout << "Mac: " << device.model << ", macOS " << device.macos_version << " ("
                       << device.macos_build << ")\n";
+        }
+        if (client.device_platform() == apple_auth::DevicePlatform::iphone) {
+            const auto device = client.iphone_device();
+            std::cout << "iPhone: " << device.model << ", iOS " << device.ios_version << " ("
+                      << device.ios_build << ")\n";
         }
         if (std::string(argv[1]) == "provision") {
             client.provision();

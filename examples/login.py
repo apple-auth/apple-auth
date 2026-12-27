@@ -27,10 +27,13 @@ def arguments(argv=None):
     parser.add_argument("--state", type=Path, help="New/empty state directory; default is a unique per-run directory")
     parser.add_argument("--reuse", action="store_true", help="Explicitly reuse --state instead of starting fresh")
     parser.add_argument("--device", choices=DEVICE_PLATFORMS,
-                        help="ADI device platform; default: saved platform or windows. iPhone is experimental")
+                        help="ADI device platform; default: saved platform or windows")
     parser.add_argument("--mac-model", help="Mac model identifier, e.g. MacBookAir10,1; saved or MacBookPro18,3 by default")
     parser.add_argument("--macos-version", help="macOS version, e.g. 14.4.1; supply --macos-build when changing it")
     parser.add_argument("--macos-build", help="macOS build, e.g. 23E224; inferred for known versions, required for others")
+    parser.add_argument("--iphone-model", help="iPhone model identifier, e.g. iPhone15,2")
+    parser.add_argument("--ios-version", help="iOS version, e.g. 18.3.1; supply --ios-build when changing it")
+    parser.add_argument("--ios-build", help="iOS build, e.g. 22D72; required when changing --ios-version")
     parser.add_argument("--provision-only", action="store_true",
                         help="Provision and generate headers without asking for credentials or logging in")
     parser.add_argument("--library", type=Path, help="apple_auth_client.dll / libapple_auth_client.so")
@@ -42,6 +45,8 @@ def arguments(argv=None):
         parser.error("--reuse requires --state")
     if any((args.mac_model, args.macos_version, args.macos_build)) and args.device not in (None, "mac"):
         parser.error("--mac-model and --macos-* require --device mac or a saved Mac identity")
+    if any((args.iphone_model, args.ios_version, args.ios_build)) and args.device not in (None, "iphone"):
+        parser.error("--iphone-model and --ios-* require --device iphone or a saved iPhone identity")
     if not 0 <= args.iterations <= 100_000:
         parser.error("--iterations must be between 0 and 100000")
     return args
@@ -161,7 +166,7 @@ def run(args, *, transport=None, clock=None, credentials_provider=read_credentia
               "started_utc": datetime.now(timezone.utc).isoformat(), "state_directory": str(directory),
               "fresh_profile": not has_profile(directory),
               "operation": "provision" if args.provision_only else "login",
-              "provisioning_platform": "mac" if args.device == "mac" else "windows",
+              "provisioning_platform": args.device or "windows",
               "transport": "custom" if transport else "curl",
               "python": platform.python_version(), "platform": platform.system(),
               "stages": {}, "http": []}
@@ -176,13 +181,19 @@ def run(args, *, transport=None, clock=None, credentials_provider=read_credentia
         client = measurements.measure("identity_init", "Initializing local device identity",
             lambda: library.client(directory, device_platform=args.device, mac_model=args.mac_model,
                                    macos_version=args.macos_version, macos_build=args.macos_build,
-                                   transport=transport, clock=clock))
+                                   iphone_model=args.iphone_model, ios_version=args.ios_version,
+                                   ios_build=args.ios_build, transport=transport, clock=clock))
         report["device_platform"] = client.device_platform
         device = client.mac_device
         if device is not None:
             report["mac_device"] = device
             print(f"Mac: {device['model']}, macOS {device['macos_version']} ({device['macos_build']})", flush=True)
-        report["provisioning_platform"] = "mac" if client.device_platform == "mac" else "windows"
+        if client.device_platform == "iphone":
+            info = client.device_info
+            report["iphone_device"] = {"model": info["model"], "ios_version": info["os_version"],
+                                       "ios_build": info["os_build"]}
+            print(f"iPhone: {info['model']}, iOS {info['os_version']} ({info['os_build']})", flush=True)
+        report["provisioning_platform"] = client.device_platform
         print(f"Device platform: {client.device_platform}", flush=True)
         print(f"ADI provisioning platform: {report['provisioning_platform']}", flush=True)
         measurements.measure("provisioning", "Provisioning ADI profile", client.provision, client)

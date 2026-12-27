@@ -67,6 +67,28 @@ bool has_iphone_options(const IPhoneDevice& device) {
     return !device.model.empty() || !device.ios_version.empty() || !device.ios_build.empty();
 }
 
+bool has_header_case_insensitive(const Headers& headers, std::string_view target) {
+    return std::any_of(headers.begin(), headers.end(), [target](const auto& entry) {
+        if (entry.first.size() != target.size()) {
+            return false;
+        }
+        for (std::size_t index = 0; index < target.size(); ++index) {
+            const auto left = static_cast<unsigned char>(entry.first[index]);
+            const auto right = static_cast<unsigned char>(target[index]);
+            if (std::tolower(left) != std::tolower(right)) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
+// Mac and iPhone both store `X-Apple-I-MD-LU` as the Base64 text of the device ID;
+// the other presets use a 64-character hex digest.
+bool uses_mac_local_user(ProfilePlatform platform) {
+    return platform == ProfilePlatform::mac || platform == ProfilePlatform::iphone;
+}
+
 void validate_iphone_device(const IPhoneDevice& device) {
     require(device.model.size() <= 64 && valid_apple_model(device.model, "iPhone", false),
             "Invalid iPhone model identifier; expected e.g. iPhone19,4");
@@ -215,8 +237,15 @@ std::string saved_profile_name(const StateStorage& storage) {
 
 Profile load_grandslam_profile(StateStorage& storage, const std::string& name,
                                const HardwareId& hardware, ProfilePlatform platform) {
-    auto profile = Profile::import_file(storage.read(name), hardware, name);
+    const auto raw = storage.read(name);
+    auto profile = Profile::import_file(raw, hardware, name);
     require(profile.kind() == ProfileKind::grandslam, "State file has an unsupported profile");
+    require(!(platform == ProfilePlatform::iphone && profile.platform() == ProfilePlatform::mac),
+            "Legacy iPhone profile uses Mac ADI; use a new state directory");
+    if (platform == ProfilePlatform::iphone && profile.platform() == ProfilePlatform::windows) {
+        // Allow importing an iPhone 208-byte profile that omits the optional platform tag.
+        profile = Profile::import_file(raw, hardware, name, ProfilePlatform::iphone);
+    }
     require(profile.platform() == platform, "State profile differs from the selected ADI platform");
     if (name != profile.filename()) {
         const std::string canonical(profile.filename());
@@ -289,7 +318,7 @@ struct Client::Impl {
                 requested == nullptr || requested == description,
                 "Device platform differs from saved identity; use a new state directory");
             netdetail::require(
-                provisioning_platform() != ProfilePlatform::mac || version == 3,
+                !uses_mac_local_user(provisioning_platform()) || version == 3,
                 std::string("Legacy ") +
                     (description->platform == DevicePlatform::mac ? "Mac" : "iPhone") +
                     " identity uses Windows ADI; use a new state directory");
@@ -308,7 +337,7 @@ struct Client::Impl {
             description = requested ? requested : &describe_device(DevicePlatform::windows);
             identity = {
                 {"version",
-                 provisioning_platform() == ProfilePlatform::mac       ? 3
+                 uses_mac_local_user(provisioning_platform()) ? 3
                  : provisioning_platform() == ProfilePlatform::android ? 4
                                                                        : 2},
                 {"platform", description->name},
@@ -317,7 +346,7 @@ struct Client::Impl {
                  uppercase(
                      netdetail::hex(netdetail::digest("SHA256", netdetail::random_bytes(32))))},
                 {"hardware_hash", netdetail::hex(netdetail::random_bytes(hardware.size()))}};
-            if (provisioning_platform() == ProfilePlatform::mac) {
+            if (uses_mac_local_user(provisioning_platform())) {
                 identity["local_user_hash"] =
                     base64(netdetail::bytes(identity.at("device_id").get<std::string>()));
             }
@@ -383,7 +412,7 @@ struct Client::Impl {
         }
         netdetail::require(
             identity.value("device_id", std::string()).size() == 36 &&
-                (provisioning_platform() == ProfilePlatform::mac
+                (uses_mac_local_user(provisioning_platform())
                      ? local_user ==
                            base64(netdetail::bytes(identity.at("device_id").get<std::string>()))
                      : local_user.size() == 64),
@@ -410,8 +439,9 @@ struct Client::Impl {
     ProfilePlatform provisioning_platform() const noexcept {
         switch (description->platform) {
         case DevicePlatform::mac:
-        case DevicePlatform::iphone:
             return ProfilePlatform::mac;
+        case DevicePlatform::iphone:
+            return ProfilePlatform::iphone;
         case DevicePlatform::android:
             return ProfilePlatform::android;
         default:
@@ -436,8 +466,16 @@ struct Client::Impl {
                         {"X-MMe-Client-Info", info},
                         {"X-Apple-Client-App-Name", environment.application},
                         {"X-Apple-I-Client-Time", utc_time(options.clock())},
-                        {"X-Apple-I-TimeZone", "UTC"},
-                        {"X-Apple-Locale", "en_US"}};
+                        {"X-Apple-I-TimeZone", "UTC"}};
+        // AuthKit on iOS names this header X-Apple-I-Locale; desktop AuthKit uses
+        // X-Apple-Locale. Avoid emitting both if the caller explicitly overrode X-Apple-Locale.
+        if (environment.platform == DevicePlatform::iphone) {
+            if (!has_header_case_insensitive(options.headers, "X-Apple-Locale")) {
+                headers["X-Apple-I-Locale"] = "en_US";
+            }
+        } else {
+            headers["X-Apple-Locale"] = "en_US";
+        }
         if (!serial_number.empty()) {
             headers["X-Apple-I-SRL-NO"] = serial_number;
         }
@@ -450,9 +488,7 @@ struct Client::Impl {
         const auto response = options.transport(HttpRequest{
             url,
             body ? "POST" : "GET",
-            device_headers(describe_device(provisioning_platform() == ProfilePlatform::mac
-                                               ? DevicePlatform::mac
-                                               : description->platform)),
+            device_headers(*description),
             body ? netdetail::encode_plist(*body) : Bytes{}});
         if (response.status != 200) {
             throw apple_auth::Error(ErrorCode::network,

@@ -47,13 +47,12 @@ jobs:
       - run: cmake --build build --config Release --parallel 4
       - run: python -m pip wheel . --no-deps --wheel-dir dist
   macos:
-    name: macOS (${{ matrix.runner }}, shared=${{ matrix.shared }})
-    runs-on: ${{ matrix.runner }}
+    name: macOS (macos-26, shared=${{ matrix.shared }})
+    runs-on: ${{ github.repository_owner == 'apple-auth' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'luxor-macos-26-half' || 'macos-26' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15]
         shared: ["ON", "OFF"]
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -69,17 +68,17 @@ jobs:
           cmake --preset release
           -DBUILD_SHARED_LIBS=${{ matrix.shared }}
           -DCMAKE_PREFIX_PATH="$(brew --prefix mbedtls@3);$(brew --prefix curl)"
-      - run: cmake --build --preset release --parallel 3
+      - run: cmake --build --preset release --parallel "$(sysctl -n hw.ncpu)"
       - name: Stage install
         run: cmake --install build/release --prefix "$PWD/build/relocated"
       - uses: actions/upload-artifact@v7
         with:
-          name: apple-auth-${{ matrix.runner }}-shared-${{ matrix.shared }}
+          name: apple-auth-macos-26-shared-${{ matrix.shared }}
           path: build/relocated/
           retention-days: 7
   ios:
     name: iOS / iPadOS XCFramework
-    runs-on: macos-15
+    runs-on: ${{ github.repository_owner == 'apple-auth' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'luxor-macos-26-half' || 'macos-26' }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"

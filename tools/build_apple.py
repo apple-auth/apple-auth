@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -92,6 +93,7 @@ def main():
     if args.include_macos:
         platforms.append(("macosx", "arm64;x86_64"))
     availability = "-Werror=unguarded-availability -Werror=unguarded-availability-new"
+    jobs = str(os.cpu_count() or 3)
     for sdk, architectures in platforms:
         folder = output / sdk
         prefix = folder / "dependencies"
@@ -105,7 +107,7 @@ def main():
         run("cmake", "-S", source, "-B", folder / "mbedtls", *common,
             "-DENABLE_TESTING=OFF", "-DENABLE_PROGRAMS=OFF", "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF",
             "-DUSE_STATIC_MBEDTLS_LIBRARY=ON", f"-DCMAKE_INSTALL_PREFIX={prefix}")
-        run("cmake", "--build", folder / "mbedtls", "--parallel", "3")
+        run("cmake", "--build", folder / "mbedtls", "--parallel", jobs)
         run("cmake", "--install", folder / "mbedtls")
         if args.with_downloads:
             run("cmake", "-S", zip_source, "-B", folder / "libzip", *common,
@@ -114,7 +116,7 @@ def main():
                 "-DENABLE_ZSTD=OFF", "-DBUILD_TOOLS=OFF", "-DBUILD_REGRESS=OFF",
                 "-DBUILD_EXAMPLES=OFF", "-DBUILD_DOC=OFF", "-DBUILD_SHARED_LIBS=OFF",
                 f"-DCMAKE_INSTALL_PREFIX={prefix}")
-            run("cmake", "--build", folder / "libzip", "--parallel", "3")
+            run("cmake", "--build", folder / "libzip", "--parallel", jobs)
             run("cmake", "--install", folder / "libzip")
         prefixes = f"{prefix};{json_prefix}" if args.with_client else str(prefix)
         run("cmake", "-S", ROOT, "-B", folder / "core", *common,
@@ -123,7 +125,7 @@ def main():
             f"-DAPPLE_AUTH_WITH_CLIENT={'ON' if args.with_client else 'OFF'}", "-DAPPLE_AUTH_WITH_CURL=OFF",
             f"-DAPPLE_AUTH_WITH_DOWNLOADS={'ON' if args.with_downloads else 'OFF'}",
             "-DAPPLE_AUTH_BUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF")
-        run("cmake", "--build", folder / "core", "--parallel", "3")
+        run("cmake", "--build", folder / "core", "--parallel", jobs)
         stage = folder / "install"
         run("cmake", "--install", folder / "core", "--prefix", stage)
         combined = folder / "libapple_auth.a"

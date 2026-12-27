@@ -8,7 +8,7 @@ from .store import (StoreClient, StoreTransport, FairPlayAccount, TestFlightClie
                     normalize_testflight_ipa, unwrap_appstore_mac_package,
                     decrypt_fairplay_ipa, rebind_fairplay_ipa, verify_fairplay_signature_preservation)
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 __all__ = [
     "AccountSession", "AsyncDevice", "Client", "DEVICE_PLATFORMS", "Device", "DeviceInfo", "DownloadResponse",
     "HttpRequest", "HttpResponse", "HttpTiming", "Library", "NativeError", "Session",

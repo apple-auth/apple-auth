@@ -205,9 +205,9 @@ Swift URLSession and CoreFoundation. The release packaging command includes
 `--with-downloads`, building all three download clients with libzip, zlib and LZFSE.
 CDN files use URLSession download tasks with bounded memory. Supply
 `downloadTransport:` to customize downloads independently of `transport:`.
-Omit `--with-downloads` for an account-only package. The v0.1.5 release archives
-include all three download clients. The older v0.1.4 archives were built without
-them; use v0.1.5 or rebuild with the command above.
+Omit `--with-downloads` for an account-only package. Release archives starting
+with v0.1.5 include all three download clients. The older v0.1.4 archives were
+built without them; use v0.1.5+ or rebuild with the command above.
 
 ## Account authentication
 

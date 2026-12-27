@@ -99,8 +99,7 @@ def main():
         common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                   f"-DCMAKE_OSX_SYSROOT={sdk}", f"-DCMAKE_OSX_ARCHITECTURES={architectures}",
                   f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment}",
-                  f"-DCMAKE_C_FLAGS={availability}", f"-DCMAKE_CXX_FLAGS={availability}",
-                  "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO"]
+                  f"-DCMAKE_C_FLAGS={availability}"]
         if sdk != "macosx":
             common.append("-DCMAKE_SYSTEM_NAME=iOS")
         run("cmake", "-S", source, "-B", folder / "mbedtls", *common,
@@ -119,6 +118,7 @@ def main():
             run("cmake", "--install", folder / "libzip")
         prefixes = f"{prefix};{json_prefix}" if args.with_client else str(prefix)
         run("cmake", "-S", ROOT, "-B", folder / "core", *common,
+            f"-DCMAKE_CXX_FLAGS={availability}",
             f"-DCMAKE_PREFIX_PATH={prefixes}", f"-DCMAKE_FIND_ROOT_PATH={prefixes}",
             f"-DAPPLE_AUTH_WITH_CLIENT={'ON' if args.with_client else 'OFF'}", "-DAPPLE_AUTH_WITH_CURL=OFF",
             f"-DAPPLE_AUTH_WITH_DOWNLOADS={'ON' if args.with_downloads else 'OFF'}",
@@ -127,7 +127,8 @@ def main():
         stage = folder / "install"
         run("cmake", "--install", folder / "core", "--prefix", stage)
         combined = folder / "libapple_auth.a"
-        run("xcrun", "libtool", "-static", "-o", combined, *sorted((stage / "lib").glob("*.a")),
+        run("xcrun", "libtool", "-static", "-no_warning_for_no_symbols", "-o", combined,
+            *sorted((stage / "lib").glob("*.a")),
             *sorted((prefix / "lib").rglob("*.a")))
         headers = stage / "include"
         exported = "client_c_api.h" if args.with_client else "c_api.h"

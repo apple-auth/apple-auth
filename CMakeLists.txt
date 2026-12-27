@@ -33,6 +33,17 @@ option(APPLE_AUTH_SANITIZERS "Enable address and undefined-behavior sanitizers" 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(MbedTLS 2.28 REQUIRED)
 
+# Give identically named sources unique translation-unit filenames so static archives
+# and Apple libtool do not emit duplicate member warnings while preserving repo paths.
+function(apple_auth_unique_source out_var source_path unique_name)
+    set(_apple_auth_tu_source "${CMAKE_CURRENT_SOURCE_DIR}/${source_path}")
+    set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/generated_tu/${unique_name}")
+    file(CONFIGURE OUTPUT "${wrapper}" CONTENT "#include \"@_apple_auth_tu_source@\"\n" @ONLY)
+    set(${out_var} "${wrapper}" PARENT_SCOPE)
+endfunction()
+
+apple_auth_unique_source(apple_auth_store_core src/store/core.cpp store_core.cpp)
+
 add_library(apple_auth
     src/adi/core.cpp
     src/adi/key_derivation.cpp
@@ -51,7 +62,7 @@ add_library(apple_auth
     src/crypto/srp.cpp
     src/sap/session.cpp
     src/sap/certificate.cpp
-    src/store/core.cpp)
+    ${apple_auth_store_core})
 add_library(apple_auth::core ALIAS apple_auth)
 set_target_properties(apple_auth PROPERTIES EXPORT_NAME core VERSION ${PROJECT_VERSION} SOVERSION 0
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
@@ -195,16 +206,18 @@ if(APPLE_AUTH_WITH_DOWNLOADS)
     FetchContent_Declare(lzfse GIT_REPOSITORY https://github.com/lzfse/lzfse.git
         GIT_TAG e634ca58b4821d9f3d560cdc6df5dec02ffc93fd)
     FetchContent_MakeAvailable(lzfse)
+    apple_auth_unique_source(apple_auth_fairplay_ipa src/fairplay/ipa.cpp fairplay_ipa.cpp)
+    apple_auth_unique_source(apple_auth_appstore_client src/appstore/client.cpp appstore_client.cpp)
     target_sources(apple_auth_client PRIVATE
         src/client/download.cpp
         src/fairplay/enrollment.cpp
         src/fairplay/keybag.cpp
         src/fairplay/sidb.cpp
         src/fairplay/sidb_outer.cpp
-        src/fairplay/ipa.cpp
+        ${apple_auth_fairplay_ipa}
         src/archive/ipa.cpp
         src/archive/macho.cpp
-        src/appstore/client.cpp
+        ${apple_auth_appstore_client}
         src/appstore/mac_package.cpp
         src/testflight/api.cpp
         src/testflight/protocol.cpp

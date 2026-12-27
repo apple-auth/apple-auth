@@ -171,19 +171,77 @@ FileEncoding FileEncoding::random() {
     return result;
 }
 
+namespace {
+
+bool platform_matches_secondary(ProfilePlatform platform, std::size_t secondary_size) noexcept {
+    switch (platform) {
+    case ProfilePlatform::mac:
+        return secondary_size == 400;
+    case ProfilePlatform::windows:
+        return secondary_size == 208;
+    case ProfilePlatform::android:
+        return secondary_size == 384;
+    default:
+        return false;
+    }
+}
+
+ProfilePlatform resolve_profile_platform(const detail::StateBody& state,
+                                         std::optional<ProfilePlatform> requested) {
+    if (state.profile == UINT64_MAX) {
+        if (requested.has_value()) {
+            throw std::invalid_argument("Explicit ADI platform applies only to GrandSlam profiles");
+        }
+        return ProfilePlatform::windows;
+    }
+    const auto size = state.secondary.size();
+    std::optional<ProfilePlatform> recorded;
+    if (state.option.has_value()) {
+        const auto candidate = static_cast<ProfilePlatform>(*state.option);
+        if (platform_matches_secondary(candidate, size)) {
+            recorded = candidate;
+        }
+    }
+    if (requested.has_value()) {
+        if (!platform_matches_secondary(*requested, size)) {
+            throw std::invalid_argument("ADI state profile does not match the requested platform");
+        }
+        if (recorded.has_value() && *recorded != *requested) {
+            throw std::invalid_argument("ADI state profile platform differs from the requested platform");
+        }
+        return *requested;
+    }
+    if (recorded.has_value()) {
+        return *recorded;
+    }
+    switch (size) {
+    case 400:
+        return ProfilePlatform::mac;
+    case 384:
+        return ProfilePlatform::android;
+    default:
+        return ProfilePlatform::windows;
+    }
+}
+
+} // namespace
+
 struct Profile::Impl {
     detail::StateBody state;
+    ProfilePlatform platform = ProfilePlatform::windows;
     std::array<std::uint8_t, 32> seed{};
     Block key{};
 
-    explicit Impl(detail::StateBody value) : state(std::move(value)) {
+    explicit Impl(detail::StateBody value,
+                  std::optional<ProfilePlatform> explicit_platform = std::nullopt)
+        : state(std::move(value)), platform(resolve_profile_platform(state, explicit_platform)) {
         seed = detail::decode_state_seed(state.encrypted_seed,
                                          detail::parameters::state().seed_cipher);
         if (state.profile == UINT64_MAX - 1) {
-            if (state.secondary.size() == 400) {
+            if (platform == ProfilePlatform::mac) {
                 key = detail::decode_mac_device_key(
                     std::span<const std::uint8_t, 400>(state.secondary.data(), 400));
-            } else if (state.secondary.size() == 384) {
+            } else if (platform == ProfilePlatform::android) {
                 key = detail::decode_android_device_key(
                     std::span<const std::uint8_t, 384>(state.secondary.data(), 384));
             } else {
@@ -216,19 +274,24 @@ Profile Profile::import_file(ByteView file, const HardwareId& hardware, std::str
     });
 }
 
+Profile Profile::import_file(ByteView file,
+                             const HardwareId& hardware,
+                             std::string_view name,
+                             ProfilePlatform platform) {
+    return checked([&] {
+        const auto body = detail::decode_bound_state_file(
+            file, hardware, detail::parameters::state().body_key, binding(name));
+        return Profile(std::make_shared<Impl>(
+            detail::parse_state_body(body, detail::parameters::state().schema), platform));
+    });
+}
+
 ProfileKind Profile::kind() const noexcept {
     return impl_->state.profile == UINT64_MAX ? ProfileKind::store : ProfileKind::grandslam;
 }
 
 ProfilePlatform Profile::platform() const noexcept {
-    switch (impl_->state.secondary.size()) {
-    case 400:
-        return ProfilePlatform::mac;
-    case 384:
-        return ProfilePlatform::android;
-    default:
-        return ProfilePlatform::windows;
-    }
+    return impl_->platform;
 }
 
 MachineId Profile::machine_id() const noexcept {

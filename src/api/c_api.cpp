@@ -207,10 +207,40 @@ aauth_status aauth_profile_import(const std::uint8_t* file,
                                   const std::uint8_t* hardware,
                                   const char* filename,
                                   aauth_profile** output) {
+    return aauth_profile_import_for_platform(
+        file, size, hardware, filename, AAUTH_ADI_PLATFORM_AUTO, output);
+}
+
+aauth_status aauth_profile_import_for_platform(const std::uint8_t* file,
+                                               std::size_t size,
+                                               const std::uint8_t* hardware,
+                                               const char* filename,
+                                               std::uint32_t platform,
+                                               aauth_profile** output) {
     return guard([&] {
         require(output != nullptr && filename != nullptr);
-        auto result = std::make_unique<aauth_profile>(
-            aauth_profile{Profile::import_file(view(file, size), fixed<20>(hardware), filename)});
+        if (platform == AAUTH_ADI_PLATFORM_AUTO) {
+            auto result = std::make_unique<aauth_profile>(aauth_profile{
+                Profile::import_file(view(file, size), fixed<20>(hardware), filename)});
+            *output = result.release();
+            return;
+        }
+        ProfilePlatform selected;
+        switch (platform) {
+        case AAUTH_ADI_PLATFORM_MAC:
+            selected = ProfilePlatform::mac;
+            break;
+        case AAUTH_ADI_PLATFORM_WINDOWS:
+            selected = ProfilePlatform::windows;
+            break;
+        case AAUTH_ADI_PLATFORM_ANDROID:
+            selected = ProfilePlatform::android;
+            break;
+        default:
+            throw Error(ErrorCode::invalid_argument, "Unsupported ADI profile platform");
+        }
+        auto result = std::make_unique<aauth_profile>(aauth_profile{
+            Profile::import_file(view(file, size), fixed<20>(hardware), filename, selected)});
         *output = result.release();
     });
 }
@@ -223,6 +253,13 @@ aauth_status aauth_profile_kind(const aauth_profile* profile, int* output) {
     return guard([&] {
         require(profile != nullptr && output != nullptr);
         *output = static_cast<int>(profile->value.kind());
+    });
+}
+
+aauth_status aauth_profile_platform(const aauth_profile* profile, std::uint32_t* output) {
+    return guard([&] {
+        require(profile != nullptr && output != nullptr);
+        *output = static_cast<std::uint32_t>(profile->value.platform());
     });
 }
 
@@ -272,21 +309,58 @@ aauth_status aauth_provisioning_begin(const std::uint8_t* challenge,
                                       const std::uint8_t* body,
                                       const std::uint8_t* nonce,
                                       aauth_provisioning** output) {
+    return aauth_provisioning_begin_for_platform(challenge,
+                                                 size,
+                                                 hardware,
+                                                 seconds,
+                                                 AAUTH_ADI_PLATFORM_WINDOWS,
+                                                 selector,
+                                                 selector_size,
+                                                 body,
+                                                 nonce,
+                                                 output);
+}
+
+aauth_status aauth_provisioning_begin_for_platform(const std::uint8_t* challenge,
+                                                   std::size_t size,
+                                                   const std::uint8_t* hardware,
+                                                   std::uint32_t seconds,
+                                                   std::uint32_t platform,
+                                                   const std::uint8_t* selector,
+                                                   std::size_t selector_size,
+                                                   const std::uint8_t* body,
+                                                   const std::uint8_t* nonce,
+                                                   aauth_provisioning** output) {
     return guard([&] {
         require(output != nullptr);
+        ProfilePlatform selected;
+        switch (platform) {
+        case AAUTH_ADI_PLATFORM_AUTO:
+        case AAUTH_ADI_PLATFORM_WINDOWS:
+            selected = ProfilePlatform::windows;
+            break;
+        case AAUTH_ADI_PLATFORM_MAC:
+            selected = ProfilePlatform::mac;
+            break;
+        case AAUTH_ADI_PLATFORM_ANDROID:
+            selected = ProfilePlatform::android;
+            break;
+        default:
+            throw Error(ErrorCode::invalid_argument, "Unsupported ADI profile platform");
+        }
         ProvisioningEntropy entropy;
         if (!selector && !body && !nonce) {
             require(selector_size == 0);
             entropy = ProvisioningEntropy::random();
         } else {
             require(selector && body && nonce);
-            const auto selected = view(selector, selector_size);
-            entropy.selector.assign(selected.begin(), selected.end());
+            const auto selected_bytes = view(selector, selector_size);
+            entropy.selector.assign(selected_bytes.begin(), selected_bytes.end());
             entropy.body = fixed<84>(body);
             entropy.nonce = fixed<16>(nonce);
         }
-        auto result = std::make_unique<aauth_provisioning>(aauth_provisioning{
-            ProvisioningSession(view(challenge, size), fixed<20>(hardware), seconds, entropy)});
+        auto result = std::make_unique<aauth_provisioning>(aauth_provisioning{ProvisioningSession(
+            view(challenge, size), fixed<20>(hardware), seconds, selected, entropy)});
         *output = result.release();
     });
 }

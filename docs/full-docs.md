@@ -2032,7 +2032,7 @@ They are separate from ordinary persistent `Device`/`Client` workflows.
 | `HardwareFields` | Optional `volume_serial` (`uint32_t`), `bios` (`ByteView`), `processor` (`ByteView`); retain original registry terminators, and distinguish absent from empty. `hardware_id(fields)` returns a 20-byte binding. |
 | `local_hardware_id()` | Explicit compatibility helper using host information; normal synthetic account clients do not call it. |
 | `time_counter(unix_seconds)` / `base64(bytes)` | Unix seconds to 30-second OTP counter / raw bytes to Base64 text. |
-| `Profile::import_file` | `(file_bytes, hardware_binding20, filename)`; `filename` is part of the binding, normally `"adi.pb"`. |
+| `Profile::import_file` | `(file_bytes, hardware_binding20, filename[, platform])`; `filename` is part of the binding, normally `"adi.pb"`. The optional `ProfilePlatform` overload explicitly selects the GrandSlam ADI backend when importing profiles without a recorded platform option. |
 | Profile OTP methods | `otp(counter)`, `otp_envelope(counter)`, `otp_header(counter)`; counter comes from `time_counter`, not milliseconds/Unix seconds directly. |
 | Profile getters | `kind()`, `platform()`, `machine_id()`, `machine_id_header()`, `filename()`; no arguments. |
 | `Profile::export_file` | `(hardware_binding20, filename, encoding=FileEncoding::random())`; imported/exported binding and filename must match the intended profile. |
@@ -2112,10 +2112,10 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 | C core function | Complete argument example / sizes |
 | --- | --- |
 | Binding/time | `aauth_local_hardware_id(hardware, 20)`; `aauth_time_counter(unix_seconds, &counter)` |
-| Profile import/kind | `aauth_profile_import(file, file_size, hardware, "adi.pb", &profile)`; `aauth_profile_kind(profile, &kind)` |
+| Profile import/kind/platform | `aauth_profile_import(file, file_size, hardware, "adi.pb", &profile)`; `aauth_profile_import_for_platform(file, file_size, hardware, "adi.pb", platform, &profile)`; `aauth_profile_kind(profile, &kind)`; `aauth_profile_platform(profile, &platform)` |
 | Machine ID / OTP | `aauth_profile_machine_id(profile, machine_id, 60)`; `aauth_profile_otp(profile, counter, otp, 16)` |
 | Profile export | `aauth_profile_export(profile, hardware, "adi.pb", 3, prefix, prefix_size, iv16, output, capacity, &written)` |
-| Provisioning begin | `aauth_provisioning_begin(challenge, challenge_size, hardware, unix_seconds, NULL, 0, NULL, NULL, &provisioning)` uses fresh entropy. Explicit comparison inputs replace `NULL,0,NULL,NULL` with `selector,selector_size,body_entropy84,nonce16`. |
+| Provisioning begin | `aauth_provisioning_begin(...)` (Windows default) or `aauth_provisioning_begin_for_platform(challenge, challenge_size, hardware, unix_seconds, platform, NULL, 0, NULL, NULL, &provisioning)` where `platform` is an `aauth_adi_platform` value (`AAUTH_ADI_PLATFORM_AUTO`/`MAC`/`WINDOWS`/`ANDROID`). Explicit comparison inputs replace `NULL,0,NULL,NULL` with `selector,selector_size,body_entropy84,nonce16`. |
 | Provisioning request/finish | `aauth_provisioning_request(provisioning, output, capacity, &written)`; `aauth_provisioning_finish(provisioning, ptm, ptm_size, trust_key16, &profile)` |
 | SRP create/public key | `aauth_srp_create(NULL, 0, &srp)` uses randomness; explicit `secret,secret_size` is for comparisons. `aauth_srp_public_key(srp, output, capacity, &written)` |
 | SRP complete/client proof | `aauth_srp_complete(srp, user, password, salt, salt_size, server_key, server_size, iterations, "s2k", &proof)`; `aauth_srp_client_proof(proof, output, capacity, &written)` |
@@ -2123,8 +2123,9 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 | Cleanup/error/version | `aauth_profile_free(profile)`, `aauth_provisioning_free(provisioning)`, `aauth_srp_free(srp)`, `aauth_srp_proof_free(proof)`, `aauth_last_error()`, `aauth_version()` |
 
 The low-level C `aauth_provisioning_begin` uses the default Windows GrandSlam
-constructor. Other presets/Store provisioning are available through the client
-API and C++ overloads. For functions taking `written`, query with `output=NULL`,
+platform; use `aauth_provisioning_begin_for_platform` to select Mac or Android
+directly from C (Store provisioning remains available through the client API and
+C++ overloads). For functions taking `written`, query with `output=NULL`,
 `capacity=0`, allocate `written` bytes yourself, then call again. For example:
 
 ```c

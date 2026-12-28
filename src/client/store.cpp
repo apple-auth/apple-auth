@@ -9,6 +9,7 @@
 #include <cctype>
 #include <ctime>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <sstream>
 
@@ -435,6 +436,8 @@ struct StoreClient::Impl {
     HardwareId hardware{};
     std::optional<Profile> profile;
     std::optional<SapSession> sap;
+    std::optional<SapSession> sap210;
+    std::int64_t sap210_expires_at = 0;
 
     static std::unique_ptr<Impl> restore(ByteView state, ClientOptions options,
                                          std::optional<ByteView> key) {
@@ -708,6 +711,100 @@ struct StoreClient::Impl {
             checked(bag.at("sign-sap-setup").get<std::string>(), &body, std::move(setup_headers));
         pending.finish(binary(reply, "sign-sap-setup-buffer"));
         sap = std::move(pending);
+    }
+
+    std::int64_t prime_sap(std::string prime_url = {}) {
+        load_bag();
+        const auto cert_url = bag.at("sign-sap-setup-cert").get<std::string>();
+        apple_url(cert_url, false, true);
+        const auto cert_response = options.transport({cert_url, "GET", common(), {}});
+        if (cert_response.status != 200) {
+            throw apple_auth::Error(ErrorCode::network,
+                                    "SAP certificate HTTP " + std::to_string(cert_response.status));
+        }
+        const auto certificate = decode_store(cert_response.body);
+        SapSession pending(binary(certificate, "sign-sap-setup-cert"),
+                           protocol == StoreProtocol::android_music ? SapPlatform::android
+                                                                    : SapPlatform::macos,
+                           SapVersion::v210,
+                           options.sap_entropy ? options.sap_entropy() : SapEntropy::random());
+        const Json setup_body{
+            {"sign-sap-setup-buffer",
+             Json::binary(Bytes(pending.request().begin(), pending.request().end()))}};
+        auto setup_headers = common();
+        setup_headers["Content-Type"] = "application/x-plist";
+        const auto setup_url = protocol == StoreProtocol::configurator
+                                   ? std::string("https://fpinit.itunes.apple.com/v1/signSapSetup")
+                                   : bag.at("sign-sap-setup").get<std::string>();
+        const auto setup_reply = checked(setup_url, &setup_body, std::move(setup_headers));
+        pending.finish(binary(setup_reply, "sign-sap-setup-buffer"));
+
+        if (prime_url.empty()) {
+            if (bag.contains("mescal-prime-url") && bag.at("mescal-prime-url").is_string() &&
+                !bag.at("mescal-prime-url").get<std::string>().empty()) {
+                prime_url = bag.at("mescal-prime-url").get<std::string>();
+            } else {
+                prime_url = "https://se2.itunes.apple.com/WebObjects/MZStoreElements2.woa/wa/prime";
+            }
+        } else if (prime_url.find("://") == std::string::npos) {
+            require(bag.contains(prime_url) && bag.at(prime_url).is_string(),
+                    "Unknown Store URL bag prime endpoint");
+            prime_url = bag.at(prime_url).get<std::string>();
+        }
+        apple_url(prime_url, true);
+
+        const auto prime_sig = base64(pending.prime(0x64));
+        HttpResponse prime_response;
+        for (unsigned redirects = 0;; ++redirects) {
+            auto prime_headers = common();
+            prime_headers["X-Apple-ActionSignature"] = prime_sig;
+            prime_response = options.transport({prime_url, "GET", std::move(prime_headers), {}});
+            const bool redirect = prime_response.status == 301 || prime_response.status == 302 ||
+                                  prime_response.status == 303 || prime_response.status == 307 ||
+                                  prime_response.status == 308;
+            if (!redirect) {
+                break;
+            }
+            auto next = header(prime_response, "location");
+            require(redirects < 3 && !next.empty(), "Invalid SAP prime redirect");
+            if (next.starts_with('/') && !next.starts_with("//")) {
+                next = prime_url.substr(0, prime_url.find('/', 8)) + next;
+            }
+            apple_url(next, true);
+            prime_url = std::move(next);
+        }
+        if (prime_response.status != 200) {
+            throw apple_auth::Error(ErrorCode::network,
+                                    "SAP prime HTTP " + std::to_string(prime_response.status));
+        }
+        const auto response_sig = header(prime_response, "x-apple-actionsignature");
+        require(!response_sig.empty(), "Missing SAP prime response X-Apple-ActionSignature");
+        pending.verify_response(unbase64(response_sig), prime_response.body);
+        std::int64_t duration = 1200;
+        if (!prime_response.body.empty()) {
+            const auto parsed = decode_store(prime_response.body);
+            if (parsed.is_object() && parsed.contains("primeDuration") &&
+                parsed.at("primeDuration").is_number_integer()) {
+                const auto value = parsed.at("primeDuration").get<std::int64_t>();
+                require(value > 0 && value <= 86400, "Invalid SAP prime duration");
+                duration = value;
+            }
+        }
+        const auto now = options.clock();
+        require(now <= std::numeric_limits<std::int64_t>::max() - duration,
+                "SAP prime expiration overflows clock range");
+        sap210 = std::move(pending);
+        sap210_expires_at = now + duration;
+        return duration;
+    }
+
+    void ensure_sap_v210() {
+        const auto now = options.clock();
+        if (sap210 && sap210->primed() && now < sap210_expires_at &&
+            sap210_expires_at - now > 30) {
+            return;
+        }
+        (void)prime_sap();
     }
 };
 
@@ -995,7 +1092,19 @@ StoreSession StoreClient::login(const std::string& email,
     }
 }
 
+std::int64_t StoreClient::prime_sap(std::string prime_url) {
+    return impl_->prime_sap(std::move(prime_url));
+}
+
 HttpResponse StoreClient::request(StoreSession& session, HttpRequest request) {
+    return this->request(session, std::move(request), SapVersion::v200);
+}
+
+HttpResponse StoreClient::request(StoreSession& session,
+                                  HttpRequest request,
+                                  SapVersion sap_version) {
+    require(sap_version == SapVersion::v200 || sap_version == SapVersion::v210,
+            "Unsupported SAP version");
     require((request.method == "GET" || request.method == "HEAD" || request.method == "POST" ||
              request.method == "PUT" || request.method == "PATCH" || request.method == "DELETE") &&
                 request.body.size() <= 1024 * 1024 &&
@@ -1021,7 +1130,11 @@ HttpResponse StoreClient::request(StoreSession& session, HttpRequest request) {
             ++it;
         }
     }
-    impl_->prepare_sap();
+    if (sap_version == SapVersion::v210) {
+        impl_->ensure_sap_v210();
+    } else {
+        impl_->prepare_sap();
+    }
     const auto custom_headers = request.headers;
     for (unsigned redirects = 0;; ++redirects) {
         auto headers = impl_->headers();
@@ -1037,7 +1150,9 @@ HttpResponse StoreClient::request(StoreSession& session, HttpRequest request) {
         if (!cookie.empty()) {
             headers["Cookie"] = cookie;
         }
-        headers["X-Apple-ActionSignature"] = base64(impl_->sap->sign(request.body));
+        headers["X-Apple-ActionSignature"] = base64(
+            sap_version == SapVersion::v210 ? impl_->sap210->sign(request.body)
+                                            : impl_->sap->sign(request.body));
         request.headers = std::move(headers);
         const auto response = impl_->options.transport(request);
         cookies_update(

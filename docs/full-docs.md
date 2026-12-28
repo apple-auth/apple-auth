@@ -1322,8 +1322,9 @@ async def configured_async_device():
 | `Device.login_store_with_pet` | Required `email`; `account=None` uses saved `device.session`. | `device.login_store_with_pet(email=email, account=account)` |
 | `Device.developer_session` | `account=None` uses saved account. | `device.developer_session(account=account)` |
 | `Device.developer_headers` | Required Developer session dictionary. | `device.developer_headers(session=developer)` |
-| `Device.store_request` | Required `url`; `method="GET"`, `body=b""`, `headers=None`, `session=None` uses saved Music session. | `device.store_request(url="account-flags", method="GET", body=b"", headers={}, session=music)` |
-| Native `Client.store_request` | Required native Store `session` and `HttpRequest`. | `native.store_request(music, HttpRequest("account-flags", "GET", {}, b""))` |
+| `Device.prime_store_sap` | Optional `session=None` (uses saved Store session, or Android Music if none), `prime_url=None`; returns prime duration in seconds. | `device.prime_store_sap(session=music)` |
+| `Device.store_request` | Required `url`; `method="GET"`, `body=b""`, `headers=None`, `session=None` uses saved Music session; `sap_version=200` (`210` enables auto-primed Mescal Prime). | `device.store_request(url="account-flags", method="GET", body=b"", headers={}, session=music)` |
+| Native `Client.store_request` | Required native Store `session` and `HttpRequest`; keyword `sap_version=200` (`210` for Mescal Prime). | `native.store_request(music, HttpRequest("account-flags", "GET", {}, b""), sap_version=210)` |
 | `AccountSession.from_plist`, `StoreSession.from_plist` | Required plist `data: bytes`; keyword `library=None`. | `StoreSession.from_plist(data=plist_bytes, library=library)` |
 | `AccountSession.load`, `StoreSession.load` | Required `filename`; keywords `library=None`, `encryption_key=None`. | `StoreSession.load(filename="ios-store.enc", encryption_key=key, library=library)` |
 | Session `save` | Required `filename`; `encryption_key=None` keeps plaintext, a 32-byte key encrypts it. | `store.save(filename="ios-store.enc", encryption_key=key)` |
@@ -1453,7 +1454,8 @@ explicit action. Both directory-backed and in-memory devices support these optio
 
 | Constructor | Required inputs | Optional parameters and defaults |
 | --- | --- | --- |
-| `StoreClient` | None | `directory=None` selects RAM; `initial_state=None`, `encryption_key=None`, `protocol=None` restores the saved protocol or defaults to Android Music. Existing library/transport/clock/header options still apply. |
+| `StoreClient` | None | `directory=None` selects RAM; `initial_state=None`, `encryption_key=None`, `protocol=None` restores the saved protocol or defaults to Android Music. Existing library/transport/clock/header options still apply. Supports `prime_sap(prime_url=None)` and `request(..., sap_version=200|210)`. |
+| `SapSession` | `certificate` bytes | `platform="android"` (`"macos"` / `1` / `66`), `version=200` (`210` for Mescal Prime), optional deterministic entropy (`initial_entropy`, `profile_entropy`, `certificate_entropy`), `library=None`. Methods: `request()`, `finish(reply)`, `prime(action=0x64, body=b"", nonce=None)`, `verify_response(response, body=b"")`, `sign(body=b"", nonce=None)`. |
 | `TestFlightClient` | `saved_session` JSON bytes, text or dictionary | `library=None`, `transport=None`, `headers=None`, `device_model=None`, `device_name=None` |
 | `AppStoreIosClient` | `context` JSON bytes/text/dictionary or `StoreSession` | `country=None` (required with a Store session), `library=None`, `transport=None`, `headers=None` |
 | `AppStoreMacClient` | `session`, `store_directory`, `country` | `library=None`, `transport=None`, `clock=None`, `user_agent=None`, `client_info=None`, `headers=None` |
@@ -1646,7 +1648,8 @@ returned `DeveloperSession` for storage rather than synthesizing account tokens.
 
 | Type / factory | Required inputs | Optional parameters and defaults |
 | --- | --- | --- |
-| `StoreClient` | None | `directory: nil` selects RAM; `initialState: nil`, `encryptionKey: nil`, `protocol: nil` uses the saved protocol or Android Music. Other transport/header/clock defaults are unchanged. |
+| `StoreClient` | None | `directory: nil` selects RAM; `initialState: nil`, `encryptionKey: nil`, `protocol: nil` uses the saved protocol or Android Music. Other transport/header/clock defaults are unchanged. Supports `primeSAP(primeURL: nil)` and `request(session:request:sapVersion: .v200|.v210)`. |
+| `SAPSession` | `certificate: Data` | `platform: .android` (`.macOS`), `version: .v200` (`.v210`), `entropy: nil` (`SAPEntropy`). Properties/methods: `version`, `ready`, `primed`, `request`, `finish(reply:)`, `prime(action:body:nonce:)`, `verifyResponse(_:body:)`, `sign(body:nonce:)`. |
 | `TestFlightClient` | `savedSession: Data` | `transport: nil`, `options: TestFlightOptions()` |
 | `TestFlightClient.fromStoreCookies` | Context `Data` | Same TF transport/options. |
 | `TestFlightClient.fromStoreSession` | Store session, `hardware20: Data`, `macHeaders: [String: String]` | Same TF transport/options. |
@@ -1799,9 +1802,9 @@ apple_auth::AccountSession verified_login(apple_auth::Client& client,
 | Client session slots | `session_data(kind=SessionKind::account)`; `set_session_data(bytes, kind=SessionKind::account)`; alternate kind `SessionKind::store`. |
 | `Client::login`, `login_android_music_store` | `(email, password, two_factor)`; code callback has no arguments and returns `std::string`. Store method always uses Android Music; `login_store` is its compatibility alias. |
 | PET / Developer | `login_store_with_pet(email, account)`, `developer_session(account)`, `developer_headers(developer)` |
-| Signed client request | `client.store_request(session, HttpRequest{"account-flags", "GET", {}, {}})`; the convenience client uses Android Music. |
+| Signed client request | `client.prime_store_sap(session[, prime_url])` / `client.prime_store_sap([protocol, prime_url])`; `client.store_request(session, HttpRequest{"account-flags", "GET", {}, {}}[, SapVersion::v200|v210])`. |
 | `StoreClient` | RAM: `(options={})` or `(protocol, options={})`; files: `(directory, options={})` or `(directory, protocol, options={})`. Restore: `(state_bytes, options={}, encryption_key={})`; `serialize_state(encryption_key={})` and `protocol()` export/query it. |
-| Standalone Store login/request | `store.login(email, password, code)`, `store.request(session, request)` |
+| Standalone Store login/request | `store.login(email, password, code)`, `store.prime_sap(prime_url={})`, `store.request(session, request[, SapVersion::v200|v210])` |
 | Standalone PET | `store.login_with_pet(email, account, [&device] { return device.headers(); })` on Mac Accounts. |
 | Account/Store plist IO | `AccountSession::from_plist(bytes)`, `AccountSession::load(path)`, `account.save(path)`; equivalent Store methods. |
 | Store exports | `session.ios_context(country)`, `session.save_ios_context(path, country)`, `session.testflight_context(hardware20, headers)`, `session.save_testflight_context(path, hardware20, headers)` |
@@ -1982,9 +1985,10 @@ are outputs for initially `NULL` opaque pointers. Inputs named `session`,
 | Account login | `aauth_client_login(client, email, password, &verification, &account)`; `NULL` verification uses defaults without a code callback. |
 | Existing account | `aauth_account_session_from_plist(data, size, &account)`; `aauth_account_session_save(account, path)`; `aauth_account_session_plist(account, &output)` |
 | Developer exchange/headers | `aauth_client_developer_session(client, account, &output)`; `aauth_client_developer_headers(client, account_id, token, expires_at_ms, &output)`; expiry is Unix milliseconds, `0` if absent. |
-| Music Store conveniences | `aauth_client_android_music_store_login(client, email, password, request_code, context, &session)`; old `aauth_client_store_login` is an alias. Signed requests: `aauth_client_store_request(client, session, &request, &output)`. |
+| Music Store conveniences | `aauth_client_android_music_store_login(client, email, password, request_code, context, &session)`; old `aauth_client_store_login` is an alias. Priming/signed requests: `aauth_client_store_prime_sap(client, session_or_NULL, prime_url, &duration)`, `aauth_client_store_request(client, session, &request, &output)` or `aauth_client_store_request_ex(client, session, &request, sap_version, &output)` (`AAUTH_SAP_VERSION_200`/`210`). |
 | Standalone Store creation | `aauth_store_client_create(directory, AAUTH_STORE_CONFIGURATOR, &options, &overrides, headers_json, &store)` |
-| Standalone Store operations | `aauth_store_client_provision(store)`; `aauth_store_client_headers(store, &output)`; `aauth_store_client_login(store, email, password, request_code, context, &session)`; `aauth_store_client_request(store, session, &request, &output)` |
+| Standalone Store operations | `aauth_store_client_provision(store)`; `aauth_store_client_headers(store, &output)`; `aauth_store_client_login(store, email, password, request_code, context, &session)`; `aauth_store_client_prime_sap(store, prime_url, &duration)`; `aauth_store_client_request(store, session, &request, &output)` / `aauth_store_client_request_ex(store, session, &request, sap_version, &output)` |
+| Client-buffer SAP helpers | `aauth_client_sap_create(...)`, `aauth_client_sap_version/ready/primed`, `aauth_client_sap_request/finish/prime/verify_response/sign`, `aauth_client_sap_free` (single-library `apple_auth_client` helpers using `aauth_client_buffer`). |
 | Mac PET | `aauth_client_store_login_with_pet(device, email, account, &session)`; lower-level `aauth_store_client_login_with_pet(store, email, account, device, &session)` |
 | Store session persistence | `aauth_store_session_load(path, &session)`; `aauth_store_session_from_plist(data, size, &session)`; `aauth_store_session_save(session, path)`; `aauth_store_session_plist(session, &output)` |
 | Store session queries | `aauth_store_session_info(session, &output)`; `aauth_store_session_headers(session, url, &output)` |
@@ -2041,8 +2045,8 @@ They are separate from ordinary persistent `Device`/`Client` workflows.
 | `ProvisioningSession` | `(challenge, hardware_binding20, uint32_unix_seconds, entropy=random())` defaults to Windows GrandSlam; overloads take `ProfilePlatform` (`mac`, `windows`, `iphone`, `android`) **or** `ProfileKind` (`store`, `grandslam`) before entropy. |
 | Provisioning completion | `request()` returns CPIM bytes; `finish(ptm_bytes, trust_key16)` returns a profile for this same exchange. |
 | `SapEntropy` | `initial: array<104>`, `profile: array<33>`, `certificate: array<78>`; `random()` fills them and makes certificate bytes nonzero. |
-| `SapSession` | `(certificate_bytes, entropy=random())` defaults to Android; `(certificate_bytes, SapPlatform::macos, entropy)` selects Mac SAP1. Android is `SapPlatform::android`. |
-| SAP exchange/signature | `request()`, `finish(setup_reply)`, `ready()`, `sign(body)` (fresh nonce), `sign(body, nonce16)` (explicit nonce for comparisons). |
+| `SapSession` | `(certificate_bytes[, platform][, version], entropy=random())` defaults to `SapPlatform::android` and `SapVersion::v200`; pass `SapPlatform::macos` and/or `SapVersion::v210` explicitly. |
+| SAP exchange/signature | `version()`, `request()`, `finish(setup_reply)`, `ready()`, `primed()`, `prime(action=0x64, body={})`, `prime(action, body, nonce16)`, `verify_response(response, body={})`, `sign(body)` (fresh nonce), `sign(body, nonce16)` (explicit nonce for comparisons). |
 | `SrpHandshake` | `(secret=Bytes{})`; empty uses fresh randomness, explicit nonzero secret is at most 32 bytes for offline protocol tests. |
 | SRP completion/proof | `complete(user, password, salt, server_public_key, iterations, protocol)` with server-supplied iteration count and `"s2k"`/`"s2k_fo"`; `proof.verify(server_proof)` or `proof.decrypt_session(server_proof, encrypted_session)` verifies before decrypting. `proof.m1`, `m2`, `key` retain handshake material. |
 | Store core | `generate_kbsync(dsid, hardware6_or_20, entropy={})`; empty entropy uses SDK CSPRNG. |
@@ -2105,7 +2109,9 @@ func completeSRP(handshake: SRPHandshake, user: String, password: String,
 
 Use `.s2k_fo` when requested by the server. The proof inputs in this example must
 come from the exchange for the supplied handshake; they are not reusable samples.
-Python's public package has no direct profile/provisioning/SAP/SRP core wrappers.
+Swift also exposes `SAPSession` (`SAPPlatform`, `SAPVersion`, `SAPEntropy`) and
+Python exposes `SapSession` (`SAP_PLATFORMS`, `SAP_VERSIONS`) for standalone SAP
+200/210 flows; profile/provisioning/SRP core wrappers remain C/C++-only in Python.
 
 C core functions have a caller-allocated buffer interface, unlike client buffers:
 
@@ -2120,7 +2126,9 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 | SRP create/public key | `aauth_srp_create(NULL, 0, &srp)` uses randomness; explicit `secret,secret_size` is for comparisons. `aauth_srp_public_key(srp, output, capacity, &written)` |
 | SRP complete/client proof | `aauth_srp_complete(srp, user, password, salt, salt_size, server_key, server_size, iterations, "s2k", &proof)`; `aauth_srp_client_proof(proof, output, capacity, &written)` |
 | SRP verify/decrypt | `aauth_srp_verify_session(proof, server_proof, proof_size, encrypted, encrypted_size, output, capacity, &written)` |
-| Cleanup/error/version | `aauth_profile_free(profile)`, `aauth_provisioning_free(provisioning)`, `aauth_srp_free(srp)`, `aauth_srp_proof_free(proof)`, `aauth_last_error()`, `aauth_version()` |
+| SAP create/state | `aauth_sap_create(cert, cert_size, platform, version, init104, prof33, cert78, &sap)` (`NULL,NULL,NULL` for random entropy; `AAUTH_SAP_PLATFORM_MACOS`/`ANDROID`, `AAUTH_SAP_VERSION_200`/`210`); `aauth_sap_version(sap, &ver)`, `aauth_sap_ready(sap, &flag)`, `aauth_sap_primed(sap, &flag)` |
+| SAP exchange/prime/sign | `aauth_sap_request(sap, out, cap, &written)`, `aauth_sap_finish(sap, reply, reply_size)`, `aauth_sap_prime(sap, 0x64, body, body_size, nonce16_or_NULL, out, cap, &written)`, `aauth_sap_verify_response(sap, resp, resp_size, body, body_size)`, `aauth_sap_sign(sap, body, body_size, nonce16_or_NULL, out, cap, &written)` |
+| Cleanup/error/version | `aauth_profile_free(profile)`, `aauth_provisioning_free(provisioning)`, `aauth_srp_free(srp)`, `aauth_srp_proof_free(proof)`, `aauth_sap_free(sap)`, `aauth_last_error()`, `aauth_version()` |
 
 The low-level C `aauth_provisioning_begin` uses the default Windows GrandSlam
 platform; use `aauth_provisioning_begin_for_platform` to select Mac, iPhone or

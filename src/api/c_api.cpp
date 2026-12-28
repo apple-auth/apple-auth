@@ -27,6 +27,10 @@ struct aauth_srp_proof {
     SrpHandshake::Proof value;
 };
 
+struct aauth_sap {
+    SapSession value;
+};
+
 namespace {
 thread_local std::array<char, 512> last_error{};
 
@@ -397,5 +401,145 @@ aauth_status aauth_provisioning_finish(aauth_provisioning* session,
 
 void aauth_provisioning_free(aauth_provisioning* session) {
     delete session;
+}
+
+aauth_status aauth_sap_create(const std::uint8_t* certificate,
+                              std::size_t certificate_size,
+                              std::uint32_t platform,
+                              std::uint32_t version,
+                              const std::uint8_t* initial_entropy,
+                              const std::uint8_t* profile_entropy,
+                              const std::uint8_t* certificate_entropy,
+                              aauth_sap** output) {
+    return guard([&] {
+        require(output != nullptr && certificate != nullptr && certificate_size > 0 &&
+                certificate_size <= 64 * 1024);
+        SapPlatform selected_platform;
+        switch (platform) {
+        case AAUTH_SAP_PLATFORM_MACOS:
+            selected_platform = SapPlatform::macos;
+            break;
+        case AAUTH_SAP_PLATFORM_ANDROID:
+            selected_platform = SapPlatform::android;
+            break;
+        default:
+            throw Error(ErrorCode::invalid_argument, "Unsupported SAP platform");
+        }
+        SapVersion selected_version;
+        switch (version) {
+        case AAUTH_SAP_VERSION_200:
+            selected_version = SapVersion::v200;
+            break;
+        case AAUTH_SAP_VERSION_210:
+            selected_version = SapVersion::v210;
+            break;
+        default:
+            throw Error(ErrorCode::invalid_argument, "Unsupported SAP version");
+        }
+        SapEntropy entropy;
+        if (!initial_entropy && !profile_entropy && !certificate_entropy) {
+            entropy = SapEntropy::random();
+        } else {
+            require(initial_entropy && profile_entropy && certificate_entropy);
+            entropy.initial = fixed<104>(initial_entropy);
+            entropy.profile = fixed<33>(profile_entropy);
+            entropy.certificate = fixed<78>(certificate_entropy);
+        }
+        auto result = std::make_unique<aauth_sap>(aauth_sap{SapSession(
+            view(certificate, certificate_size), selected_platform, selected_version, entropy)});
+        *output = result.release();
+    });
+}
+
+void aauth_sap_free(aauth_sap* session) {
+    delete session;
+}
+
+aauth_status aauth_sap_version(const aauth_sap* session, std::uint32_t* output) {
+    return guard([&] {
+        require(session != nullptr && output != nullptr);
+        *output = static_cast<std::uint32_t>(session->value.version());
+    });
+}
+
+aauth_status aauth_sap_ready(const aauth_sap* session, int* output) {
+    return guard([&] {
+        require(session != nullptr && output != nullptr);
+        *output = session->value.ready() ? 1 : 0;
+    });
+}
+
+aauth_status aauth_sap_primed(const aauth_sap* session, int* output) {
+    return guard([&] {
+        require(session != nullptr && output != nullptr);
+        *output = session->value.primed() ? 1 : 0;
+    });
+}
+
+aauth_status aauth_sap_request(const aauth_sap* session,
+                               std::uint8_t* output,
+                               std::size_t capacity,
+                               std::size_t* written) {
+    return guard([&] {
+        require(session != nullptr && written != nullptr);
+        copy(session->value.request(), output, capacity, written);
+    });
+}
+
+aauth_status aauth_sap_finish(aauth_sap* session,
+                              const std::uint8_t* reply,
+                              std::size_t reply_size) {
+    return guard([&] {
+        require(session != nullptr && reply_size <= 64 * 1024);
+        session->value.finish(view(reply, reply_size));
+    });
+}
+
+aauth_status aauth_sap_prime(const aauth_sap* session,
+                             std::uint32_t action,
+                             const std::uint8_t* body,
+                             std::size_t body_size,
+                             const std::uint8_t* nonce,
+                             std::uint8_t* output,
+                             std::size_t capacity,
+                             std::size_t* written) {
+    return guard([&] {
+        require(session != nullptr && written != nullptr && body_size <= 1024 * 1024);
+        const bool size_query = (output == nullptr && capacity == 0);
+        const auto signature =
+            nonce        ? session->value.prime(action, view(body, body_size), fixed<16>(nonce))
+            : size_query ? session->value.prime(action, view(body, body_size), Block{})
+                         : session->value.prime(action, view(body, body_size));
+        copy(signature, output, capacity, written);
+    });
+}
+
+aauth_status aauth_sap_verify_response(aauth_sap* session,
+                                       const std::uint8_t* response,
+                                       std::size_t response_size,
+                                       const std::uint8_t* body,
+                                       std::size_t body_size) {
+    return guard([&] {
+        require(session != nullptr && response_size <= 64 * 1024 && body_size <= 1024 * 1024);
+        session->value.verify_response(view(response, response_size), view(body, body_size));
+    });
+}
+
+aauth_status aauth_sap_sign(const aauth_sap* session,
+                            const std::uint8_t* body,
+                            std::size_t body_size,
+                            const std::uint8_t* nonce,
+                            std::uint8_t* output,
+                            std::size_t capacity,
+                            std::size_t* written) {
+    return guard([&] {
+        require(session != nullptr && written != nullptr && body_size <= 1024 * 1024);
+        const bool size_query = (output == nullptr && capacity == 0);
+        const auto signature =
+            nonce        ? session->value.sign(view(body, body_size), fixed<16>(nonce))
+            : size_query ? session->value.sign(view(body, body_size), Block{})
+                         : session->value.sign(view(body, body_size));
+        copy(signature, output, capacity, written);
+    });
 }
 } // extern "C"

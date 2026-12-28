@@ -218,8 +218,13 @@ class StoreClient {
     login_with_pet(const std::string& email,
                    const AccountSession& account,
                    const std::function<Headers()>& device_headers);
+    // Establish and prime a SAP 210 (Mescal Prime) session; returns prime duration in seconds.
+    APPLE_AUTH_CLIENT_EXPORT std::int64_t prime_sap(std::string prime_url = {});
     // Adds fresh anisette, session authentication and SAP; updates session cookies.
     APPLE_AUTH_CLIENT_EXPORT HttpResponse request(StoreSession& session, HttpRequest request);
+    APPLE_AUTH_CLIENT_EXPORT HttpResponse request(StoreSession& session,
+                                                  HttpRequest request,
+                                                  SapVersion sap_version);
 
   private:
     StoreClient(netdetail::StateStorage storage, StoreProtocol protocol, ClientOptions options);
@@ -278,7 +283,15 @@ class Client {
     // Requires a Mac Client and an existing Mac GSA/PET session.
     APPLE_AUTH_CLIENT_EXPORT StoreSession login_store_with_pet(const std::string& email,
                                                                const AccountSession& account);
+    APPLE_AUTH_CLIENT_EXPORT std::int64_t prime_store_sap(const StoreSession& session,
+                                                          std::string prime_url = {});
+    APPLE_AUTH_CLIENT_EXPORT std::int64_t
+    prime_store_sap(StoreProtocol protocol = StoreProtocol::android_music,
+                    std::string prime_url = {});
     APPLE_AUTH_CLIENT_EXPORT HttpResponse store_request(StoreSession& session, HttpRequest request);
+    APPLE_AUTH_CLIENT_EXPORT HttpResponse store_request(StoreSession& session,
+                                                        HttpRequest request,
+                                                        SapVersion sap_version);
 
   private:
     struct Impl;

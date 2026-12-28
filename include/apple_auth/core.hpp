@@ -120,8 +120,12 @@ struct SapEntropy {
 };
 
 enum class SapPlatform : std::uint32_t { macos = 1, android = 66 };
+enum class SapVersion : std::uint32_t {
+    v200 = 200,
+    v210 = 210
+};
 
-// SAP 200. The caller supplies the certificate and setup reply over HTTPS.
+// SAP 200 and SAP 210. The caller supplies the certificate and setup reply over HTTPS.
 class SapSession {
   public:
     APPLE_AUTH_EXPORT explicit SapSession(ByteView certificate,
@@ -129,14 +133,27 @@ class SapSession {
     APPLE_AUTH_EXPORT SapSession(ByteView certificate,
                                  SapPlatform platform,
                                  const SapEntropy& entropy = SapEntropy::random());
+    APPLE_AUTH_EXPORT SapSession(ByteView certificate,
+                                 SapVersion version,
+                                 const SapEntropy& entropy = SapEntropy::random());
+    APPLE_AUTH_EXPORT SapSession(ByteView certificate,
+                                 SapPlatform platform,
+                                 SapVersion version,
+                                 const SapEntropy& entropy = SapEntropy::random());
     APPLE_AUTH_EXPORT ~SapSession();
     APPLE_AUTH_EXPORT SapSession(SapSession&&) noexcept;
     APPLE_AUTH_EXPORT SapSession& operator=(SapSession&&) noexcept;
     SapSession(const SapSession&) = delete;
     SapSession& operator=(const SapSession&) = delete;
+    APPLE_AUTH_EXPORT SapVersion version() const noexcept;
     APPLE_AUTH_EXPORT ByteView request() const noexcept;
     APPLE_AUTH_EXPORT void finish(ByteView reply);
     APPLE_AUTH_EXPORT bool ready() const noexcept;
+    APPLE_AUTH_EXPORT bool primed() const noexcept;
+    // Action-scoped priming signature (0x64 on SAP 210 ignores body).
+    APPLE_AUTH_EXPORT Bytes prime(std::uint32_t action = 0x64, ByteView body = {}) const;
+    APPLE_AUTH_EXPORT Bytes prime(std::uint32_t action, ByteView body, const Block& nonce) const;
+    APPLE_AUTH_EXPORT void verify_response(ByteView response, ByteView body = {});
     APPLE_AUTH_EXPORT Bytes sign(ByteView body) const;
     APPLE_AUTH_EXPORT Bytes sign(ByteView body, const Block& nonce) const;
 

@@ -217,6 +217,46 @@ void write_response(const HttpResponse &response, aauth_client_buffer *output) {
                output);
 }
 
+SapVersion parse_sap_version(std::uint32_t value) {
+    switch (value) {
+    case AAUTH_SAP_VERSION_200:
+        return SapVersion::v200;
+    case AAUTH_SAP_VERSION_210:
+        return SapVersion::v210;
+    default:
+        throw apple_auth::Error(ErrorCode::invalid_argument, "Unsupported SAP version");
+    }
+}
+
+aauth_status forward_core(aauth_status status) noexcept {
+    if (status == AAUTH_OK) {
+        last_error[0] = '\0';
+    } else {
+        set_error(aauth_last_error());
+    }
+    return status;
+}
+
+template <class Operation>
+aauth_status forward_core_buffer(Operation&& operation, aauth_client_buffer* output) noexcept {
+    return guard([&] {
+        require(output);
+        std::size_t size = 0;
+        if (const auto status = operation(nullptr, 0, &size); status != AAUTH_OK) {
+            throw apple_auth::Error(static_cast<ErrorCode>(status), aauth_last_error());
+        }
+        Bytes bytes(size);
+        if (size > 0) {
+            if (const auto status = operation(bytes.data(), bytes.size(), &size);
+                status != AAUTH_OK) {
+                throw apple_auth::Error(static_cast<ErrorCode>(status), aauth_last_error());
+            }
+            bytes.resize(size);
+        }
+        copy_buffer(bytes, output);
+    });
+}
+
 #ifdef APPLE_AUTH_WITH_DOWNLOADS
 DownloadTransport download_transport(aauth_download_callback callback, void* context) {
     if (!callback) return {};
@@ -623,10 +663,34 @@ aauth_status aauth_store_session_headers(const aauth_store_session* session,
     });
 }
 
+aauth_status aauth_client_store_prime_sap(aauth_client* client,
+                                          const aauth_store_session* session,
+                                          const char* prime_url,
+                                          std::int64_t* duration_seconds) {
+    return guard([&] {
+        require(client);
+        const auto url = prime_url ? std::string(prime_url) : std::string();
+        const auto duration =
+            session ? client->value.prime_store_sap(session->value, url)
+                    : client->value.prime_store_sap(StoreProtocol::android_music, url);
+        if (duration_seconds) {
+            *duration_seconds = duration;
+        }
+    });
+}
+
 aauth_status aauth_client_store_request(aauth_client* client,
                                         aauth_store_session* session,
                                         const aauth_http_request* input,
                                         aauth_client_buffer* output) {
+    return aauth_client_store_request_ex(client, session, input, AAUTH_SAP_VERSION_200, output);
+}
+
+aauth_status aauth_client_store_request_ex(aauth_client* client,
+                                           aauth_store_session* session,
+                                           const aauth_http_request* input,
+                                           std::uint32_t sap_version,
+                                           aauth_client_buffer* output) {
     return guard([&] {
         require(client && session && input && output && input->url && input->method &&
                 input->headers_json && input->body_size <= 1024 * 1024 &&
@@ -638,7 +702,8 @@ aauth_status aauth_client_store_request(aauth_client* client,
         if (input->body_size) {
             request.body.assign(input->body, input->body + input->body_size);
         }
-        const auto response = client->value.store_request(session->value, std::move(request));
+        const auto response = client->value.store_request(
+            session->value, std::move(request), parse_sap_version(sap_version));
         copy_buffer(netdetail::bytes(netdetail::Json{{"status", response.status},
                                                      {"body", base64(response.body)},
                                                      {"headers", response.headers}}
@@ -694,7 +759,7 @@ aauth_status aauth_client_features(aauth_client_buffer *output) {
         constexpr bool downloads = false;
 #endif
         write_json({{"store_protocols", true}, {"store_core", true}, {"store_memory", true},
-                    {"sms_delivery_recovery", true},
+                    {"sms_delivery_recovery", true}, {"sap_v210", true},
                     {"downloads", downloads}, {"fairplay", downloads},
                     {"session_encryption", true}}, output);
     });
@@ -786,13 +851,119 @@ aauth_status aauth_store_client_login_with_pet(aauth_store_client *client, const
     });
 }
 
+aauth_status aauth_store_client_prime_sap(aauth_store_client* client,
+                                          const char* prime_url,
+                                          std::int64_t* duration_seconds) {
+    return guard([&] {
+        require(client);
+        const auto duration =
+            client->value.prime_sap(prime_url ? std::string(prime_url) : std::string());
+        if (duration_seconds) {
+            *duration_seconds = duration;
+        }
+    });
+}
+
 aauth_status aauth_store_client_request(aauth_store_client *client, aauth_store_session *session,
                                         const aauth_http_request *request,
                                         aauth_client_buffer *output) {
+    return aauth_store_client_request_ex(client, session, request, AAUTH_SAP_VERSION_200, output);
+}
+
+aauth_status aauth_store_client_request_ex(aauth_store_client* client,
+                                           aauth_store_session* session,
+                                           const aauth_http_request* request,
+                                           std::uint32_t sap_version,
+                                           aauth_client_buffer* output) {
     return guard([&] {
         require(client && session && output);
-        write_response(client->value.request(session->value, read_request(request)), output);
+        write_response(client->value.request(
+                           session->value, read_request(request), parse_sap_version(sap_version)),
+                       output);
     });
+}
+
+aauth_status aauth_client_sap_create(const std::uint8_t* certificate,
+                                     std::size_t certificate_size,
+                                     std::uint32_t platform,
+                                     std::uint32_t version,
+                                     const std::uint8_t* initial_entropy,
+                                     const std::uint8_t* profile_entropy,
+                                     const std::uint8_t* certificate_entropy,
+                                     aauth_sap** output) {
+    return forward_core(aauth_sap_create(certificate,
+                                         certificate_size,
+                                         platform,
+                                         version,
+                                         initial_entropy,
+                                         profile_entropy,
+                                         certificate_entropy,
+                                         output));
+}
+
+void aauth_client_sap_free(aauth_sap* session) {
+    aauth_sap_free(session);
+}
+
+aauth_status aauth_client_sap_version(const aauth_sap* session, std::uint32_t* output) {
+    return forward_core(aauth_sap_version(session, output));
+}
+
+aauth_status aauth_client_sap_ready(const aauth_sap* session, int* output) {
+    return forward_core(aauth_sap_ready(session, output));
+}
+
+aauth_status aauth_client_sap_primed(const aauth_sap* session, int* output) {
+    return forward_core(aauth_sap_primed(session, output));
+}
+
+aauth_status aauth_client_sap_request(const aauth_sap* session, aauth_client_buffer* output) {
+    return forward_core_buffer(
+        [&](std::uint8_t* data, std::size_t capacity, std::size_t* written) {
+            return aauth_sap_request(session, data, capacity, written);
+        },
+        output);
+}
+
+aauth_status aauth_client_sap_finish(aauth_sap* session,
+                                     const std::uint8_t* reply,
+                                     std::size_t reply_size) {
+    return forward_core(aauth_sap_finish(session, reply, reply_size));
+}
+
+aauth_status aauth_client_sap_prime(const aauth_sap* session,
+                                    std::uint32_t action,
+                                    const std::uint8_t* body,
+                                    std::size_t body_size,
+                                    const std::uint8_t* nonce,
+                                    aauth_client_buffer* output) {
+    return forward_core_buffer(
+        [&](std::uint8_t* data, std::size_t capacity, std::size_t* written) {
+            return aauth_sap_prime(
+                session, action, body, body_size, nonce, data, capacity, written);
+        },
+        output);
+}
+
+aauth_status aauth_client_sap_verify_response(aauth_sap* session,
+                                              const std::uint8_t* response,
+                                              std::size_t response_size,
+                                              const std::uint8_t* body,
+                                              std::size_t body_size) {
+    return forward_core(
+        aauth_sap_verify_response(session, response, response_size, body, body_size));
+}
+
+aauth_status aauth_client_sap_sign(const aauth_sap* session,
+                                   const std::uint8_t* body,
+                                   std::size_t body_size,
+                                   const std::uint8_t* nonce,
+                                   aauth_client_buffer* output) {
+    return forward_core_buffer(
+        [&](std::uint8_t* data, std::size_t capacity, std::size_t* written) {
+            return aauth_sap_sign(session, body, body_size, nonce, data, capacity, written);
+        },
+        output);
 }
 
 aauth_status aauth_store_session_ios_context(const aauth_store_session *session,

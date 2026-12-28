@@ -205,12 +205,19 @@ class Device:
         """Compatibility alias for login_android_music_store()."""
         return self.login_android_music_store(email=email, password=password, two_factor=two_factor)
 
+    def prime_store_sap(self, *, session: StoreSession | None = None,
+                        prime_url: str | None = None) -> int:
+        """Establish and prime a SAP 210 (Mescal Prime) session; returns prime duration in seconds."""
+        return self._client.prime_store_sap(session or self.store_session, prime_url=prime_url)
+
     def store_request(self, url: str, *, method: str = "GET", body: bytes = b"",
-                      headers: dict[str, str] | None = None, session: StoreSession | None = None) -> HttpResponse:
+                      headers: dict[str, str] | None = None, session: StoreSession | None = None,
+                      sap_version: int = 200) -> HttpResponse:
         session = session or self.store_session
         if session is None:
             raise RuntimeError("No Store session; use login_android_music_store() first")
-        response = self._client.store_request(session, HttpRequest(url, method, headers or {}, body))
+        response = self._client.store_request(
+            session, HttpRequest(url, method, headers or {}, body), sap_version=sap_version)
         if session._path is not None:
             key = session._encryption_key if session._encryption_key is not None else self._encryption_key
             session.save(session._path, encryption_key=key)

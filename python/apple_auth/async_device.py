@@ -295,10 +295,17 @@ class AsyncDevice:
         """Compatibility alias for login_android_music_store()."""
         return await self.login_android_music_store(email=email, password=password, two_factor=two_factor)
 
+    async def prime_store_sap(self, *, session: StoreSession | None = None,
+                              prime_url: str | None = None) -> int:
+        return await self._call(lambda device: device.prime_store_sap(session=session,
+                                                                      prime_url=prime_url))
+
     async def store_request(self, url: str, *, method: str = "GET", body: bytes = b"",
-                            headers: dict[str, str] | None = None, session: StoreSession | None = None) -> HttpResponse:
+                            headers: dict[str, str] | None = None, session: StoreSession | None = None,
+                            sap_version: int = 200) -> HttpResponse:
         return await self._call(lambda device: device.store_request(url, method=method, body=body,
-                                                                   headers=headers, session=session))
+                                                                   headers=headers, session=session,
+                                                                   sap_version=sap_version))
 
     async def login_store_with_pet(self, *, email: str, account: Session | None = None) -> StoreSession:
         return await self._call(lambda device: device.login_store_with_pet(email=email, account=account))

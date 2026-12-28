@@ -422,7 +422,18 @@ public final class StoreClient: Sendable {
         }
     }
 
-    public func request(session: StoreSession, request: URLRequest) async throws -> StoreRequestResult {
+    public func primeSAP(primeURL: URL? = nil) async throws -> Int64 {
+        let urlText = try primeURL.map { try checkedString($0.absoluteString) }
+        return try await runner.perform { handle, _ in
+            let strings = try NativeStrings([urlText])
+            var duration: Int64 = 0
+            try checkClient(aauth_store_client_prime_sap(handle, strings[0], &duration))
+            return duration
+        }
+    }
+
+    public func request(session: StoreSession, request: URLRequest,
+                        sapVersion: SAPVersion = .v200) async throws -> StoreRequestResult {
         guard let url = request.url else { throw AppleAuthError("Missing request URL") }
         let urlText = try checkedString(url.absoluteString)
         let method = try checkedString(request.httpMethod ?? "GET")
@@ -434,7 +445,12 @@ public final class StoreClient: Sendable {
                 let response = try body.withUnsafeBytes { bytes in
                     var input = aauth_http_request(url: strings[0], method: strings[1], headers_json: strings[2],
                         body: bytes.bindMemory(to: UInt8.self).baseAddress, body_size: bytes.count)
-                    return try clientData { aauth_store_client_request(handle, store, &input, $0) }
+                    return try clientData {
+                        if sapVersion == .v200 {
+                            return aauth_store_client_request(handle, store, &input, $0)
+                        }
+                        return aauth_store_client_request_ex(handle, store, &input, sapVersion.rawValue, $0)
+                    }
                 }
                 struct Response: Decodable { let status: Int; let body: Data; let headers: [[String]] }
                 let decoded = try JSONDecoder().decode(Response.self, from: response)

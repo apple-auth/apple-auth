@@ -244,20 +244,27 @@ See the [libplist 2.3 API](https://github.com/libimobiledevice/libplist/blob/2.3
 ## SAP request signatures
 
 The Store client establishes a SAP session in memory using a certificate and a
-setup exchange. Its `X-Apple-ActionSignature` header is Base64 of:
+setup exchange. SAP 200 uses a 354-byte initial request and 1428-byte reply
+(159-byte server ticket). SAP 210 (`SapVersion::v210`, Mescal Prime) uses a
+358-byte initial request (`0x02 || BE32(210) || ...`) and 1432-byte reply
+(163-byte server ticket), followed by `prime(0x64)`, a server prime response fed
+to `verify_response()`, and then general `sign()` calls.
+
+Its `X-Apple-ActionSignature` header is Base64 of:
 
 ```text
 u8  signature_version (= 2)
 16 bytes nonce
 16 bytes authenticator
 u32 session_blob_length
-session_blob (448 or 464 bytes)
+session_blob (448 or 464 bytes for SAP 200; 464 or 480 bytes unprimed and 512 or 528 bytes primed for SAP 210)
 ```
 
-The authenticator covers `SHA1(session_blob || HTTP_body)` through the protocol's
-AES-based MAC. A fresh nonce is generated for each signature. SAP session keys
-and the blob live in memory; reopening the client establishes a new SAP session
-when needed.
+For SAP 200 and primed SAP 210 (`sign()`), the authenticator covers
+`SHA1(session_blob || HTTP_body)` through the protocol's AES-based MAC; unprimed
+SAP 210 `prime(0x64)` covers `SHA1(session_blob || prime_action_suffix)`.
+A fresh nonce is generated for each signature. SAP session keys and the blob live
+in memory; reopening the client establishes a new SAP session when needed.
 
 Implementation: [SAP session](../src/sap/session.cpp) and
 [signature framing](../src/sap/signing.hpp).

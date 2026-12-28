@@ -247,7 +247,20 @@ class Library:
             "aauth_store_client_login": [handle, text, text, _TwoFactor, handle, result],
             "aauth_client_store_login_with_pet": [handle, text, handle, result],
             "aauth_store_client_login_with_pet": [handle, text, handle, handle, result],
+            "aauth_store_client_prime_sap": [handle, text, c.POINTER(c.c_int64)],
+            "aauth_client_store_prime_sap": [handle, handle, text, c.POINTER(c.c_int64)],
             "aauth_store_client_request": [handle, handle, c.POINTER(_Request), buffer],
+            "aauth_store_client_request_ex": [handle, handle, c.POINTER(_Request), c.c_uint32, buffer],
+            "aauth_client_store_request_ex": [handle, handle, c.POINTER(_Request), c.c_uint32, buffer],
+            "aauth_client_sap_create": [data, size, c.c_uint32, c.c_uint32, data, data, data, result],
+            "aauth_client_sap_version": [handle, c.POINTER(c.c_uint32)],
+            "aauth_client_sap_ready": [handle, c.POINTER(c.c_int)],
+            "aauth_client_sap_primed": [handle, c.POINTER(c.c_int)],
+            "aauth_client_sap_request": [handle, buffer],
+            "aauth_client_sap_finish": [handle, data, size],
+            "aauth_client_sap_prime": [handle, c.c_uint32, data, size, data, buffer],
+            "aauth_client_sap_verify_response": [handle, data, size, data, size],
+            "aauth_client_sap_sign": [handle, data, size, data, buffer],
             "aauth_store_session_ios_context": [handle, text, buffer],
             "aauth_store_session_testflight_context": [handle, data, size, text, buffer],
             "aauth_fairplay_account_create": [c.c_uint64, c.c_uint32, result],
@@ -301,6 +314,7 @@ class Library:
         for kind in ("testflight", "appstore_ios", "appstore_mac"):
             bind(f"aauth_{kind}_client_set_download_transport", [handle, _Download, handle], optional=True)
         bind("aauth_store_transport_free", [handle], None, optional=True)
+        bind("aauth_client_sap_free", [handle], None, optional=True)
 
     def _function(self, name):
         function = getattr(self._native, name, None)
@@ -653,7 +667,23 @@ class Client(_NativeClient):
         return json.loads(self._library._buffer(self._library._native.aauth_client_store_headers,
                                                self._handle, check=self._check))
 
-    def store_request(self, session: StoreSession, request: HttpRequest) -> HttpResponse:
+    def prime_store_sap(self, session: StoreSession | None = None, *, prime_url: str | None = None) -> int:
+        self._prepare()
+        session_handle = None
+        if session is not None:
+            session._require_open()
+            if session._library is not self._library:
+                raise ValueError("Store session and client must use the same Library")
+            session_handle = session._handle
+        duration = c.c_int64()
+        encoded_url = _utf8(prime_url, "Prime URL") if prime_url is not None else None
+        self._check(self._library._function("aauth_client_store_prime_sap")(
+            self._handle, session_handle, encoded_url, c.byref(duration)))
+        return duration.value
+
+    def store_request(self, session: StoreSession, request: HttpRequest, *, sap_version: int = 200) -> HttpResponse:
+        if sap_version not in (200, 210):
+            raise ValueError("sap_version must be 200 or 210")
         self._prepare()
         session._require_open()
         if session._library is not self._library:
@@ -662,8 +692,12 @@ class Client(_NativeClient):
         buffer = (c.c_uint8 * len(body)).from_buffer_copy(body)
         raw = _Request(_utf8(request.url, "URL"), _utf8(request.method, "Method"),
                        json.dumps(request.headers).encode("utf-8"), buffer, len(body))
-        value = json.loads(self._library._buffer(self._library._native.aauth_client_store_request,
-            self._handle, session._handle, c.byref(raw), check=self._check))
+        if sap_version == 200:
+            value = json.loads(self._library._buffer(self._library._native.aauth_client_store_request,
+                self._handle, session._handle, c.byref(raw), check=self._check))
+        else:
+            value = json.loads(self._library._buffer(self._library._function("aauth_client_store_request_ex"),
+                self._handle, session._handle, c.byref(raw), sap_version, check=self._check))
         return HttpResponse(value["status"], base64.b64decode(value["body"], validate=True),
                             tuple(tuple(pair) for pair in value["headers"]))
 

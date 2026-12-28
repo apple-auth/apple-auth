@@ -608,8 +608,23 @@ StoreSession Client::login_store(const std::string& email,
     return login_android_music_store(email, password, two_factor);
 }
 
+std::int64_t Client::prime_store_sap(const StoreSession& session, std::string prime_url) {
+    return prime_store_sap(session.protocol(), std::move(prime_url));
+}
+
+std::int64_t Client::prime_store_sap(StoreProtocol protocol, std::string prime_url) {
+    return impl_->store_client(protocol).prime_sap(std::move(prime_url));
+}
+
 HttpResponse Client::store_request(StoreSession& session, HttpRequest request) {
-    return impl_->store_client(session.protocol()).request(session, std::move(request));
+    return store_request(session, std::move(request), SapVersion::v200);
+}
+
+HttpResponse Client::store_request(StoreSession& session,
+                                   HttpRequest request,
+                                   SapVersion sap_version) {
+    return impl_->store_client(session.protocol())
+        .request(session, std::move(request), sap_version);
 }
 
 StoreSession Client::login_store_with_pet(const std::string& email, const AccountSession& account) {

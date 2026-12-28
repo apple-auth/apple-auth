@@ -17,6 +17,8 @@ from .native import (AccountSession, Client, Library, StoreSession, _NativeClien
                      _Options, _DeviceHeaders, _Request, _TwoFactor, _Download, _path, _utf8)
 
 STORE_PROTOCOLS = ("android_music", "macos_accounts", "configurator")
+SAP_PLATFORMS = {"macos": 1, "android": 66}
+SAP_VERSIONS = (200, 210)
 
 
 def _data(value):
@@ -258,6 +260,109 @@ class FairPlayAccount(_NativeClient):
             c.memset(iv_raw, 0, iv_size)
 
 
+def _fixed_bytes(value, expected_size, name):
+    if value is None:
+        return None
+    raw, size = _data(value)
+    if size != expected_size:
+        raise ValueError(f"{name} must be exactly {expected_size} bytes")
+    return raw
+
+
+class SapSession(_NativeClient):
+    """Low-level SAP 200 and SAP 210 (Mescal Prime) session without HTTP transport."""
+    _free_name = "aauth_client_sap_free"
+
+    def __init__(self, certificate, *, platform="android", version=200,
+                 initial_entropy=None, profile_entropy=None, certificate_entropy=None,
+                 library=None):
+        if isinstance(platform, str):
+            if platform not in SAP_PLATFORMS:
+                raise ValueError(f"platform must be one of {tuple(SAP_PLATFORMS)}")
+            platform_id = SAP_PLATFORMS[platform]
+        elif isinstance(platform, int) and not isinstance(platform, bool) and platform in SAP_PLATFORMS.values():
+            platform_id = platform
+        else:
+            raise ValueError(f"platform must be one of {tuple(SAP_PLATFORMS)}")
+        if isinstance(version, bool) or version not in SAP_VERSIONS:
+            raise ValueError(f"version must be one of {SAP_VERSIONS}")
+        supplied_entropy = (initial_entropy is not None, profile_entropy is not None,
+                            certificate_entropy is not None)
+        if any(supplied_entropy) and not all(supplied_entropy):
+            raise ValueError("Provide all three entropy buffers or omit all of them")
+        cert_raw, cert_size = _data(certificate)
+        init_raw = _fixed_bytes(initial_entropy, 104, "initial_entropy")
+        prof_raw = _fixed_bytes(profile_entropy, 33, "profile_entropy")
+        certe_raw = _fixed_bytes(certificate_entropy, 78, "certificate_entropy")
+        lib = library if isinstance(library, Library) else Library(library)
+        self._init_callbacks(lib)
+        self._options = None
+        handle = c.c_void_p()
+        try:
+            self._check(lib._function("aauth_client_sap_create")(
+                cert_raw, cert_size, platform_id, version,
+                init_raw, prof_raw, certe_raw, c.byref(handle)))
+            self._handle = handle
+        except BaseException:
+            if handle:
+                lib._function("aauth_client_sap_free")(handle)
+            raise
+
+    @property
+    def version(self) -> int:
+        self._prepare()
+        value = c.c_uint32()
+        self._check(self._library._function("aauth_client_sap_version")(self._handle, c.byref(value)))
+        return value.value
+
+    @property
+    def ready(self) -> bool:
+        self._prepare()
+        value = c.c_int()
+        self._check(self._library._function("aauth_client_sap_ready")(self._handle, c.byref(value)))
+        return bool(value.value)
+
+    @property
+    def primed(self) -> bool:
+        self._prepare()
+        value = c.c_int()
+        self._check(self._library._function("aauth_client_sap_primed")(self._handle, c.byref(value)))
+        return bool(value.value)
+
+    def request(self) -> bytes:
+        self._prepare()
+        return self._library._buffer(
+            self._library._function("aauth_client_sap_request"), self._handle, check=self._check)
+
+    def finish(self, reply) -> None:
+        self._prepare()
+        raw, size = _data(reply)
+        self._check(self._library._function("aauth_client_sap_finish")(self._handle, raw, size))
+
+    def prime(self, action=0x64, body=b"", *, nonce=None) -> bytes:
+        self._prepare()
+        raw, size = _data(body)
+        nonce_raw = _fixed_bytes(nonce, 16, "nonce")
+        return self._library._buffer(
+            self._library._function("aauth_client_sap_prime"),
+            self._handle, _u32(action, "action"), raw, size, nonce_raw, check=self._check)
+
+    def verify_response(self, response, body=b"") -> None:
+        self._prepare()
+        resp_raw, resp_size = _data(response)
+        body_raw, body_size = _data(body)
+        self._check(self._library._function("aauth_client_sap_verify_response")(
+            self._handle, resp_raw, resp_size, body_raw, body_size))
+
+    def sign(self, body=b"", *, nonce=None) -> bytes:
+        self._prepare()
+        raw, size = _data(body)
+        nonce_raw = _fixed_bytes(nonce, 16, "nonce")
+        return self._library._buffer(
+            self._library._function("aauth_client_sap_sign"),
+            self._handle, raw, size, nonce_raw, check=self._check)
+
+
 class StoreClient(_StoreOwner):
     """Standalone Store identity; protocol defaults to Android Music for compatibility."""
     _free_name = "aauth_store_client_free"
@@ -360,14 +465,29 @@ class StoreClient(_StoreOwner):
                     self._library._native.aauth_store_session_free(result)
                 raise
 
-    def request(self, session, url, *, method="GET", body=b"", headers=None):
+    def prime_sap(self, *, prime_url=None) -> int:
+        """Establish and prime a SAP 210 (Mescal Prime) session; returns prime duration in seconds."""
+        self._prepare()
+        duration = c.c_int64()
+        encoded_url = _utf8(prime_url, "Prime URL") if prime_url is not None else None
+        self._check(self._library._function("aauth_store_client_prime_sap")(
+            self._handle, encoded_url, c.byref(duration)))
+        return duration.value
+
+    def request(self, session, url, *, method="GET", body=b"", headers=None, sap_version=200):
+        if isinstance(sap_version, bool) or sap_version not in SAP_VERSIONS:
+            raise ValueError(f"sap_version must be one of {SAP_VERSIONS}")
         self._prepare()
         session._require_open()
         if session._library is not self._library:
             raise ValueError("Store session and client must use the same Library")
         raw_body, size = _data(body)
         request = _Request(_utf8(url, "URL"), _utf8(method, "Method"), _headers(headers), raw_body, size)
-        value = json.loads(self._bytes("aauth_store_client_request", session._handle, c.byref(request)))
+        if sap_version == 200:
+            value = json.loads(self._bytes("aauth_store_client_request", session._handle, c.byref(request)))
+        else:
+            value = json.loads(self._bytes("aauth_store_client_request_ex", session._handle,
+                                           c.byref(request), sap_version))
         return HttpResponse(value["status"], base64.b64decode(value["body"], validate=True),
                             tuple(tuple(pair) for pair in value["headers"]))
 

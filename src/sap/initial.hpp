@@ -106,26 +106,35 @@ inline ::apple_auth::detail::Sha1Digest initial_hmac_sha1(std::span<const std::u
 }
 
 // The MAC covers only the 48-byte encrypted payload.
-inline std::array<std::uint8_t, 354>
+inline std::vector<std::uint8_t>
 assemble_initial_request(std::span<const std::uint8_t> key_identifier,
                          std::span<const std::uint8_t> rsa_block,
                          std::span<const std::uint8_t> iv,
                          std::span<const std::uint8_t> encrypted,
-                         std::span<const std::uint8_t> authentication_key) {
+                         std::span<const std::uint8_t> authentication_key,
+                         std::uint32_t version = 200) {
     if (key_identifier.size() != 8 || rsa_block.size() != 256 || iv.size() != 16 ||
-        encrypted.size() != 48 || authentication_key.size() != 20) {
+        encrypted.size() != 48 || authentication_key.size() != 20 ||
+        (version != 200 && version != 210)) {
         throw std::invalid_argument("Expected initial SAP key-ID8/RSA256/IV16/cipher48/MAC-key20");
     }
-    std::array<std::uint8_t, 354> packet{};
-    packet[0] = 1;
-    packet[1] = 8;
-    std::copy(key_identifier.begin(), key_identifier.end(), packet.begin() + 2);
-    std::copy(rsa_block.begin(), rsa_block.end(), packet.begin() + 10);
-    std::copy(iv.begin(), iv.end(), packet.begin() + 266);
-    packet[285] = 48;
-    std::copy(encrypted.begin(), encrypted.end(), packet.begin() + 286);
+    const bool is_v210 = version == 210;
+    const std::size_t body_offset = is_v210 ? 5 : 1;
+    std::vector<std::uint8_t> packet(is_v210 ? 358 : 354, 0);
+    packet[0] = is_v210 ? 2 : 1;
+    if (is_v210) {
+        for (unsigned byte = 0; byte < 4; ++byte) {
+            packet[1 + byte] = static_cast<std::uint8_t>(version >> (24 - 8 * byte));
+        }
+    }
+    packet[body_offset] = 8;
+    std::copy(key_identifier.begin(), key_identifier.end(), packet.begin() + body_offset + 1);
+    std::copy(rsa_block.begin(), rsa_block.end(), packet.begin() + body_offset + 9);
+    std::copy(iv.begin(), iv.end(), packet.begin() + body_offset + 265);
+    packet[body_offset + 284] = 48;
+    std::copy(encrypted.begin(), encrypted.end(), packet.begin() + body_offset + 285);
     const auto mac = initial_hmac_sha1(authentication_key, encrypted);
-    std::copy(mac.begin(), mac.end(), packet.begin() + 334);
+    std::copy(mac.begin(), mac.end(), packet.begin() + body_offset + 333);
     return packet;
 }
 

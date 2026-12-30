@@ -255,6 +255,9 @@ class Client {
     Client& operator=(const Client&) = delete;
 
     APPLE_AUTH_CLIENT_EXPORT void provision();
+    // Resynchronize an existing ADI machine profile using a 32-byte server SIM challenge
+    // (X-Apple-I-MD-DATA from GrandSlam hsc 434) without replacing adi.pb / MID.
+    APPLE_AUTH_CLIENT_EXPORT void synchronize(ByteView sim);
     APPLE_AUTH_CLIENT_EXPORT Headers headers();
     APPLE_AUTH_CLIENT_EXPORT DevicePlatform device_platform() const noexcept;
     // Resolved metadata; empty fields for another platform. No HTTP.

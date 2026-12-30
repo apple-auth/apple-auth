@@ -288,6 +288,28 @@ aauth_status aauth_profile_otp(const aauth_profile* profile,
     });
 }
 
+aauth_status aauth_profile_synchronize(const aauth_profile* profile,
+                                       const std::uint8_t* sim,
+                                       std::size_t sim_size,
+                                       std::uint32_t unix_seconds,
+                                       const std::uint8_t* padding,
+                                       std::uint8_t* output,
+                                       std::size_t capacity,
+                                       std::size_t* written) {
+    return guard([&] {
+        require(profile != nullptr && written != nullptr && sim_size == AAUTH_SYNC_SIM_SIZE);
+        auto srm = padding != nullptr
+                       ? profile->value.synchronize(
+                             view(sim, sim_size), unix_seconds, fixed<13>(padding))
+                       : profile->value.synchronize(view(sim, sim_size), unix_seconds);
+        struct Wipe {
+            Bytes& value;
+            ~Wipe() { crypto::wipe(value.data(), value.size()); }
+        } wipe{srm};
+        copy(srm, output, capacity, written);
+    });
+}
+
 aauth_status aauth_profile_export(const aauth_profile* profile,
                                   const std::uint8_t* hardware,
                                   const char* filename,

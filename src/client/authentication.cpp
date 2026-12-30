@@ -31,7 +31,56 @@ void status(const Json& response) {
     require(s.is_object(), "Malformed GrandSlam status");
     auto code = s.value("ec", std::int64_t(0));
     if (code != 0) {
-        throw Error("Apple authentication rejected (code " + std::to_string(code) + ")");
+        std::string message = "Apple authentication rejected (code " + std::to_string(code);
+        if (const auto hsc = s.find("hsc"); hsc != s.end() && hsc->is_number_integer()) {
+            const auto value = hsc->get<std::int64_t>();
+            if (value != 0 && value != 200) {
+                message += ", hsc " + std::to_string(value);
+            }
+        }
+        if (const auto em = s.find("em"); em != s.end() && em->is_string() &&
+                                             !em->get_ref<const std::string&>().empty()) {
+            message += ": " + em->get<std::string>();
+        }
+        if (const auto au = s.find("au"); au != s.end() && au->is_string() &&
+                                             !au->get_ref<const std::string&>().empty()) {
+            message += " [au=" + au->get<std::string>() + "]";
+        }
+        message += ")";
+        throw Error(message);
+    }
+}
+
+// GrandSlam hsc 434 / midSyncMachine resync handling is adapted from hyperion-cs/Appleseum.
+std::optional<Bytes> extract_resync_challenge(const Json& response) {
+    if (!response.contains("Status") || !response.at("Status").is_object()) {
+        return std::nullopt;
+    }
+    const auto& s = response.at("Status");
+    if (s.value("ec", std::int64_t(0)) != -22421 || s.value("hsc", std::int64_t(0)) != 434) {
+        return std::nullopt;
+    }
+    if (const auto target = s.find("X-Apple-I-MD-Cmd-Target"); target != s.end()) {
+        if (!target->is_string() || target->get_ref<const std::string&>() != "native") {
+            return std::nullopt;
+        }
+    }
+    const auto data = s.find("X-Apple-I-MD-DATA");
+    if (data == s.end() || !data->is_string()) {
+        return std::nullopt;
+    }
+    const auto& encoded = data->get_ref<const std::string&>();
+    if (encoded.empty() || encoded.size() > 128) {
+        return std::nullopt;
+    }
+    try {
+        auto sim = unbase64(encoded);
+        if (sim.size() != 32 || sim[0] != 0 || sim[1] != 0 || sim[2] != 0 || sim[3] != 4) {
+            return std::nullopt;
+        }
+        return sim;
+    } catch (...) {
+        return std::nullopt;
     }
 }
 
@@ -176,7 +225,8 @@ Json grandslam_login(const std::string& email,
                      const std::function<std::string()>& two_factor,
                      const Transport& transport,
                      const std::function<std::int64_t()>& clock,
-                     const VerificationOptions* verification) {
+                     const VerificationOptions* verification,
+                     const AnisetteResync& resync) {
     auto http = [&](const std::string& url,
                     View body,
                     const Headers& headers,
@@ -189,71 +239,93 @@ Json grandslam_login(const std::string& email,
     const auto urls =
         lookup_grandslam_urls(authentication_headers(fresh_headers, clock()), transport);
     const auto service_url = grandslam_url(urls, "gsService");
-    for (unsigned attempt = 0; attempt < 2; ++attempt) {
-        // Both SRP messages belong to one challenge and share its anisette proof.
-        const auto headers = authentication_headers(fresh_headers, clock());
-        const auto cpd = client_data(headers);
-        auto post = [&](Json fields, const std::string& stage) {
-            fields["cpd"] = cpd;
-            auto body = encode_plist(Json{{"Header", {{"Version", "1.0.1"}}}, {"Request", fields}});
-            crypto::WipeOnExit wipe_body(body);
-            auto response = http(service_url, body, headers);
-            require(response.status == 200, "GrandSlam HTTP " + std::to_string(response.status));
-
-            Json top;
-            try {
-                top = parse_plist(response.body);
-            } catch (const Error& error) {
-                throw Error("GrandSlam " + stage + " response: " + error.what());
-            }
-            require(top.contains("Response") && top["Response"].is_object(),
-                    "Malformed GrandSlam response");
-            auto result = top["Response"];
-            try {
-                status(result);
-            } catch (const Error& error) {
-                throw Error("GrandSlam " + stage + ": " +
-                            error.what());
-            }
-            return result;
-        };
-        SrpHandshake srp;
-        auto initial = post({{"A2k", Json::binary(srp.public_key())},
-                             {"o", "init"},
-                             {"ps", {"s2k", "s2k_fo"}},
-                             {"u", email}}, "init");
-        require(initial.contains("i") && initial["i"].is_number_integer(),
-                "Missing SRP iteration count");
-        auto iterations = initial["i"].get<std::int64_t>();
-        require(iterations > 0 && iterations <= 1000000, "Invalid SRP iteration count");
-        const auto scheme = text(initial, "sp");
-        require(scheme == "s2k" || scheme == "s2k_fo", "Unsupported GrandSlam password proof scheme");
-        auto proof = srp.complete(email,
-                                  password,
-                                  binary(initial, "s"),
-                                  binary(initial, "B"),
-                                  int(iterations),
-                                  scheme);
-        auto complete = post({{"M1", Json::binary(proof.m1)},
-                              {"c", text(initial, "c")},
-                              {"o", "complete"},
-                              {"u", email}}, "complete (" + scheme + ")");
-        proof.verify(binary(complete, "M2"));
-        auto key = hmac_sha256(proof.key, bytes("extra data key:")),
-             iv = hmac_sha256(proof.key, bytes("extra data iv:"));
-        iv.resize(16);
-        auto clear = aes_cbc(binary(complete, "spd"), key, iv, true, true);
-
-        Json session;
+    auto check_stage = [](const Json& result, const std::string& stage) {
         try {
-            session = parse_grandslam_session(clear);
+            status(result);
         } catch (const Error& error) {
-            crypto::wipe(clear.data(), clear.size());
-            crypto::wipe(proof.key.data(), proof.key.size());
-            throw Error("GrandSlam decrypted session: " + std::string(error.what()));
+            throw Error("GrandSlam " + stage + ": " + error.what());
         }
-        crypto::wipe(clear.data(), clear.size());
-        crypto::wipe(proof.key.data(), proof.key.size());
+    };
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        Json complete;
+        Json session;
+        for (unsigned sync_attempt = 0; sync_attempt < 2; ++sync_attempt) {
+            // Both SRP messages belong to one challenge and share its anisette proof.
+            const auto headers = authentication_headers(fresh_headers, clock());
+            const auto cpd = client_data(headers);
+            auto post_raw = [&](Json fields, const std::string& stage) {
+                fields["cpd"] = cpd;
+                auto body = encode_plist(Json{{"Header", {{"Version", "1.0.1"}}},
+                                              {"Request", std::move(fields)}});
+                crypto::WipeOnExit wipe_body(body);
+                auto response = http(service_url, body, headers);
+                require(response.status == 200, "GrandSlam HTTP " + std::to_string(response.status));
+
+                Json top;
+                try {
+                    top = parse_plist(response.body);
+                } catch (const Error& error) {
+                    throw Error("GrandSlam " + stage + " response: " + error.what());
+                }
+                require(top.contains("Response") && top["Response"].is_object(),
+                        "Malformed GrandSlam response");
+                return top["Response"];
+            };
+            SrpHandshake srp;
+            auto initial = post_raw({{"A2k", Json::binary(srp.public_key())},
+                                     {"o", "init"},
+                                     {"ps", {"s2k", "s2k_fo"}},
+                                     {"u", email}}, "init");
+            if (sync_attempt == 0 && resync) {
+                if (auto sim = extract_resync_challenge(initial)) {
+                    crypto::WipeOnExit wipe_sim(*sim);
+                    resync(*sim, &urls);
+                    continue;
+                }
+            }
+            check_stage(initial, "init");
+            require(initial.contains("i") && initial["i"].is_number_integer(),
+                    "Missing SRP iteration count");
+            auto iterations = initial["i"].get<std::int64_t>();
+            require(iterations > 0 && iterations <= 1000000, "Invalid SRP iteration count");
+            const auto scheme = text(initial, "sp");
+            require(scheme == "s2k" || scheme == "s2k_fo",
+                    "Unsupported GrandSlam password proof scheme");
+            auto proof = srp.complete(email,
+                                      password,
+                                      binary(initial, "s"),
+                                      binary(initial, "B"),
+                                      int(iterations),
+                                      scheme);
+            crypto::WipeOnExit wipe_proof_key(proof.key);
+            complete = post_raw({{"M1", Json::binary(proof.m1)},
+                                 {"c", text(initial, "c")},
+                                 {"o", "complete"},
+                                 {"u", email}}, "complete (" + scheme + ")");
+            if (sync_attempt == 0 && resync) {
+                if (auto sim = extract_resync_challenge(complete)) {
+                    crypto::WipeOnExit wipe_sim(*sim);
+                    resync(*sim, &urls);
+                    continue;
+                }
+            }
+            check_stage(complete, "complete (" + scheme + ")");
+            proof.verify(binary(complete, "M2"));
+            auto key = hmac_sha256(proof.key, bytes("extra data key:")),
+                 iv = hmac_sha256(proof.key, bytes("extra data iv:"));
+            crypto::WipeOnExit wipe_key(key);
+            crypto::WipeOnExit wipe_iv(iv);
+            iv.resize(16);
+            auto clear = aes_cbc(binary(complete, "spd"), key, iv, true, true);
+            crypto::WipeOnExit wipe_clear(clear);
+
+            try {
+                session = parse_grandslam_session(clear);
+            } catch (const Error& error) {
+                throw Error("GrandSlam decrypted session: " + std::string(error.what()));
+            }
+            break;
+        }
         const auto account_state = grandslam_account_state(complete, session);
         if (account_state == AccountState::authenticated) {
             return session;
@@ -361,7 +433,8 @@ Json grandslam_login(const std::string& email,
 DeveloperSession exchange_developer_session(const AccountSession& account,
                                             const std::function<Headers()>& fresh_headers,
                                             const Transport& transport,
-                                            const std::function<std::int64_t()>& clock) {
+                                            const std::function<std::int64_t()>& clock,
+                                            const AnisetteResync& resync) {
     constexpr const char* application = "com.apple.gs.xcode.auth";
     const auto session = parse_plist(account.plist);
     require(text(session, "adsid") == account.account_id,
@@ -381,24 +454,39 @@ DeveloperSession exchange_developer_session(const AccountSession& account,
     require(key.size() == 32, "Account session does not contain a 32-byte application-token key");
     const auto challenge = binary(session, "c");
     require(!challenge.empty() && challenge.size() <= 4096, "Invalid application-token challenge");
-    auto headers = authentication_headers(fresh_headers, clock());
-    apply_xcode_headers(headers);
     const auto checksum =
         hmac_sha256(key, bytes(std::string("apptokens") + account.account_id + application));
-    const Json fields = {{"o", "apptokens"},
-                         {"u", account.account_id},
-                         {"app", {application}},
-                         {"c", Json::binary(challenge)},
-                         {"t", text(session, "GsIdmsToken")},
-                         {"checksum", Json::binary(checksum)},
-                         {"cpd", client_data(headers)}};
-    const auto body = encode_plist(Json{{"Header", {{"Version", "1.0.1"}}}, {"Request", fields}});
-    const auto response =
-        transport(HttpRequest{"https://gsa.apple.com/grandslam/GsService2", "POST", headers, body});
-    require(response.status == 200, "Developer Session HTTP " + std::to_string(response.status));
-    const auto envelope = parse_plist(response.body);
-    const auto& result = envelope.at("Response");
-    status(result);
+    Json result;
+    for (unsigned sync_attempt = 0; sync_attempt < 2; ++sync_attempt) {
+        auto headers = authentication_headers(fresh_headers, clock());
+        apply_xcode_headers(headers);
+        const Json fields = {{"o", "apptokens"},
+                             {"u", account.account_id},
+                             {"app", {application}},
+                             {"c", Json::binary(challenge)},
+                             {"t", text(session, "GsIdmsToken")},
+                             {"checksum", Json::binary(checksum)},
+                             {"cpd", client_data(headers)}};
+        auto body = encode_plist(Json{{"Header", {{"Version", "1.0.1"}}}, {"Request", fields}});
+        crypto::WipeOnExit wipe_body(body);
+        HttpRequest request{"https://gsa.apple.com/grandslam/GsService2", "POST", headers, body};
+        WipeRequest wipe_request{request};
+        const auto response = transport(request);
+        require(response.status == 200, "Developer Session HTTP " + std::to_string(response.status));
+        const auto envelope = parse_plist(response.body);
+        require(envelope.contains("Response") && envelope.at("Response").is_object(),
+                "Malformed GrandSlam response");
+        result = envelope.at("Response");
+        if (sync_attempt == 0 && resync) {
+            if (auto sim = extract_resync_challenge(result)) {
+                crypto::WipeOnExit wipe_sim(*sim);
+                resync(*sim, nullptr);
+                continue;
+            }
+        }
+        status(result);
+        break;
+    }
     const auto encrypted = binary(result, "et");
     require(encrypted.size() > 35 && encrypted.size() <= 1024 * 1024 &&
                 std::equal(encrypted.begin(), encrypted.begin() + 3, "XYZ"),

@@ -46,6 +46,8 @@ std::string grandslam_url(const Json& urls, const char* name);
 
 using apple_auth::SrpHandshake;
 
+using AnisetteResync = std::function<void(ByteView sim, const Json* urls)>;
+
 enum class AccountState {
     requires_two_factor,
     requires_sms,
@@ -60,9 +62,11 @@ Json grandslam_login(const std::string& email,
                      const TwoFactor& two_factor,
                      const Transport& transport,
                      const std::function<std::int64_t()>& clock,
-                     const VerificationOptions* verification = nullptr);
+                     const VerificationOptions* verification = nullptr,
+                     const AnisetteResync& resync = {});
 DeveloperSession exchange_developer_session(const AccountSession& account,
                                             const std::function<Headers()>& fresh_headers,
                                             const Transport& transport,
-                                            const std::function<std::int64_t()>& clock);
+                                            const std::function<std::int64_t()>& clock,
+                                            const AnisetteResync& resync = {});
 } // namespace apple_auth::netdetail

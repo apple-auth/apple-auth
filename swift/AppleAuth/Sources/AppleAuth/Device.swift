@@ -189,6 +189,15 @@ public final class Device: @unchecked Sendable {
         try await perform { try checkClient(aauth_client_provision(self.handle)) }
     }
 
+    public func synchronize(sim: Data) async throws {
+        try await perform {
+            try sim.withUnsafeBytes { raw in
+                try checkClient(aauth_client_synchronize(self.handle,
+                    raw.bindMemory(to: UInt8.self).baseAddress, raw.count))
+            }
+        }
+    }
+
     public func headers() async throws -> [String: String] {
         try await perform {
             try JSONDecoder().decode([String: String].self, from: clientData { aauth_client_headers(self.handle, $0) })

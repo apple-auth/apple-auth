@@ -162,6 +162,10 @@ APPLE_AUTH_CLIENT_EXPORT void aauth_client_free(aauth_client* client);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_device_info(const aauth_client* client,
                                                                aauth_client_buffer* output);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_provision(aauth_client* client);
+// Resynchronize an existing ADI profile via midSyncMachine using a 32-byte SIM challenge.
+APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_synchronize(aauth_client* client,
+                                                              const uint8_t* sim,
+                                                              size_t sim_size);
 APPLE_AUTH_CLIENT_EXPORT aauth_status aauth_client_headers(aauth_client* client,
                                                            aauth_client_buffer* output);
 APPLE_AUTH_CLIENT_EXPORT void aauth_account_session_free(aauth_account_session* session);

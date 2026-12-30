@@ -254,6 +254,10 @@ class AsyncDevice:
         await self._call(lambda device: device.provision())
         return self
 
+    async def synchronize(self, sim: bytes) -> AsyncDevice:
+        await self._call(lambda device: device.synchronize(sim))
+        return self
+
     async def headers(self) -> dict[str, str]:
         return await self._call(lambda device: device.headers())
 

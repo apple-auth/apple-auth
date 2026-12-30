@@ -88,6 +88,11 @@ class Profile {
     APPLE_AUTH_EXPORT Bytes otp_envelope(std::uint32_t counter) const;
     APPLE_AUTH_EXPORT std::string otp_header(std::uint32_t counter) const;
     APPLE_AUTH_EXPORT std::string machine_id_header() const;
+    // Build an ADISynchronize response (SRM) for a 32-byte server SIM challenge.
+    APPLE_AUTH_EXPORT Bytes synchronize(ByteView sim, std::uint32_t unix_seconds) const;
+    APPLE_AUTH_EXPORT Bytes synchronize(ByteView sim,
+                                        std::uint32_t unix_seconds,
+                                        const std::array<std::uint8_t, 13>& padding) const;
     // Canonical name; keep different profile kinds in separate directories.
     APPLE_AUTH_EXPORT std::string_view filename() const noexcept;
     APPLE_AUTH_EXPORT Bytes

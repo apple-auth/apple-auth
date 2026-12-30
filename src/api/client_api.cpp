@@ -436,6 +436,15 @@ aauth_status aauth_client_provision(aauth_client* client) {
     });
 }
 
+aauth_status aauth_client_synchronize(aauth_client* client,
+                                      const std::uint8_t* sim,
+                                      std::size_t sim_size) {
+    return guard([&] {
+        require(client != nullptr && sim != nullptr && sim_size == AAUTH_SYNC_SIM_SIZE);
+        client->value.synchronize({sim, sim_size});
+    });
+}
+
 aauth_status aauth_client_headers(aauth_client* client, aauth_client_buffer* output) {
     return guard([&] {
         require(client != nullptr && output != nullptr);
@@ -759,7 +768,7 @@ aauth_status aauth_client_features(aauth_client_buffer *output) {
         constexpr bool downloads = false;
 #endif
         write_json({{"store_protocols", true}, {"store_core", true}, {"store_memory", true},
-                    {"sms_delivery_recovery", true}, {"sap_v210", true},
+                    {"sms_delivery_recovery", true}, {"sap_v210", true}, {"adi_resync", true},
                     {"downloads", downloads}, {"fairplay", downloads},
                     {"session_encryption", true}}, output);
     });

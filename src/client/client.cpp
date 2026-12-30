@@ -1,6 +1,8 @@
 #include "client/client_internal.hpp"
 #include "client/device_validation.hpp"
+#include "client/sensitive.hpp"
 #include "client/state_storage.hpp"
+#include "crypto/backend.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -538,6 +540,72 @@ struct Client::Impl {
         profile = std::move(completed);
     }
 
+    // GrandSlam midSyncMachine exchange is adapted from hyperion-cs/Appleseum.
+    void synchronize_machine(ByteView sim, const netdetail::Json* known_urls = nullptr) {
+        provision();
+        const auto seconds = options.clock();
+        netdetail::require(seconds >= 0 && static_cast<std::uint64_t>(seconds) <= UINT32_MAX,
+                           "Synchronization clock exceeds protocol range");
+        auto srm = profile->synchronize(sim, static_cast<std::uint32_t>(seconds));
+        crypto::WipeOnExit wipe_srm(srm);
+
+        std::string sync_url;
+        if (known_urls && known_urls->is_object() && known_urls->contains("midSyncMachine") &&
+            known_urls->at("midSyncMachine").is_string()) {
+            sync_url = netdetail::grandslam_url(*known_urls, "midSyncMachine");
+        } else {
+            const auto lookup = request("https://gsa.apple.com/grandslam/GsService2/lookup");
+            netdetail::require(lookup.contains("urls") && lookup.at("urls").is_object(),
+                               "Invalid synchronization lookup");
+            sync_url = netdetail::grandslam_url(lookup.at("urls"), "midSyncMachine");
+        }
+
+        const netdetail::Json payload = {
+            {"Header", netdetail::Json::object()},
+            {"Request",
+             {{"srm", base64(srm)},
+              {"X-Apple-I-MD-M", profile->machine_id_header()},
+              {"X-Apple-I-MD-RINFO", identity.at("routing_info").get<std::string>()}}}};
+        auto encoded = netdetail::encode_plist(payload);
+        crypto::WipeOnExit wipe_encoded(encoded);
+        HttpRequest req{sync_url, "POST", device_headers(*description), encoded};
+        WipeRequest wipe_req{req};
+        const auto http = options.transport(req);
+        if (http.status != 200) {
+            throw apple_auth::Error(ErrorCode::network,
+                                    "Anisette resynchronization HTTP " +
+                                        std::to_string(http.status));
+        }
+        const auto parsed = netdetail::parse_plist(http.body);
+        netdetail::require(parsed.contains("Response") && parsed.at("Response").is_object(),
+                           "Malformed anisette resynchronization response");
+        const auto& resp = parsed.at("Response");
+        const auto status = resp.value("Status", netdetail::Json::object());
+        netdetail::require(status.is_object() && status.contains("ec") &&
+                               status.at("ec").is_number_integer(),
+                           "Missing anisette resynchronization result code");
+        const auto code = status.at("ec").get<std::int64_t>();
+        if (code != 0) {
+            throw apple_auth::Error(ErrorCode::authentication,
+                                    "Anisette resynchronization rejected (code " +
+                                        std::to_string(code) + ")");
+        }
+        if (const auto rinfo = resp.find("X-Apple-I-MD-RINFO"); rinfo != resp.end()) {
+            std::string updated;
+            if (rinfo->is_string()) {
+                updated = rinfo->get<std::string>();
+            } else if (rinfo->is_number_integer() && rinfo->get<std::int64_t>() >= 0) {
+                updated = std::to_string(rinfo->get<std::int64_t>());
+            } else if (rinfo->is_number_unsigned()) {
+                updated = std::to_string(rinfo->get<std::uint64_t>());
+            }
+            if (!updated.empty() && updated != identity.value("routing_info", std::string())) {
+                identity["routing_info"] = std::move(updated);
+                save_identity();
+            }
+        }
+    }
+
     Headers headers() {
         provision();
         auto result = device_headers(*description);
@@ -582,6 +650,10 @@ Client& Client::operator=(Client&&) noexcept = default;
 
 void Client::provision() {
     impl_->provision();
+}
+
+void Client::synchronize(ByteView sim) {
+    impl_->synchronize_machine(sim, nullptr);
 }
 
 Headers Client::headers() {
@@ -661,7 +733,11 @@ Client::login(const std::string& email, const std::string& password, const TwoFa
         },
         two_factor,
         impl_->options.transport,
-        impl_->options.clock);
+        impl_->options.clock,
+        nullptr,
+        [&](ByteView sim, const netdetail::Json* urls) {
+            impl_->synchronize_machine(sim, urls);
+        });
     netdetail::require(session.contains("adsid") && session.at("adsid").is_string(),
                        "Account session has no account ID");
     return {session.at("adsid").get<std::string>(),
@@ -700,7 +776,10 @@ AccountSession Client::login_with_options(const std::string& email,
         verification.code,
         impl_->options.transport,
         impl_->options.clock,
-        &verification);
+        &verification,
+        [&](ByteView sim, const netdetail::Json* urls) {
+            impl_->synchronize_machine(sim, urls);
+        });
     return {session.at("adsid").get<std::string>(),
             session.at("t").at("com.apple.gs.idms.pet").at("token").get<std::string>(),
             netdetail::encode_plist(session)};
@@ -713,7 +792,10 @@ DeveloperSession Client::developer_session(const AccountSession& account) {
             return headers();
         },
         impl_->options.transport,
-        impl_->options.clock);
+        impl_->options.clock,
+        [&](ByteView sim, const netdetail::Json* urls) {
+            impl_->synchronize_machine(sim, urls);
+        });
 }
 
 Headers Client::developer_headers(const DeveloperSession& session) {

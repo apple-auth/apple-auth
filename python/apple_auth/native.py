@@ -231,6 +231,7 @@ class Library:
         headers = c.POINTER(_DeviceHeaders)
         shapes = {
             "aauth_client_features": [buffer],
+            "aauth_client_synchronize": [handle, data, size],
             "aauth_client_generate_session_key": [buffer],
             "aauth_client_encrypt_session": [data, size, data, size, buffer],
             "aauth_client_decrypt_session": [data, size, data, size, buffer],
@@ -519,6 +520,12 @@ class Client(_NativeClient):
     def provision(self):
         self._prepare()
         self._check(self._library._native.aauth_client_provision(self._handle))
+
+    def synchronize(self, sim: bytes):
+        self._prepare()
+        raw = bytes(sim)
+        buffer = (c.c_uint8 * len(raw)).from_buffer_copy(raw)
+        self._check(self._library._function("aauth_client_synchronize")(self._handle, buffer, len(raw)))
 
     @property
     def device_platform(self) -> str:

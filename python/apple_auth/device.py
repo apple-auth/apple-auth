@@ -157,6 +157,11 @@ class Device:
         self._client.provision()
         return self
 
+    def synchronize(self, sim: bytes) -> Device:
+        """Resynchronize the existing ADI profile with a 32-byte server SIM challenge."""
+        self._client.synchronize(sim)
+        return self
+
     @property
     def store_session(self) -> StoreSession | None:
         if self._store_session is None or not self._store_session._handle:

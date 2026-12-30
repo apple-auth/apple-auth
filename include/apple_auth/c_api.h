@@ -19,6 +19,8 @@ enum {
     AAUTH_HARDWARE_ID_SIZE = 20,
     AAUTH_MACHINE_ID_SIZE = 60,
     AAUTH_OTP_SIZE = 16,
+    AAUTH_SYNC_SIM_SIZE = 32,
+    AAUTH_SYNC_PADDING_SIZE = 13,
     AAUTH_BODY_ENTROPY_SIZE = 84,
     AAUTH_SAP_INITIAL_ENTROPY_SIZE = 104,
     AAUTH_SAP_PROFILE_ENTROPY_SIZE = 33,
@@ -97,6 +99,17 @@ APPLE_AUTH_EXPORT aauth_status aauth_profile_otp(const aauth_profile* profile,
                                                  uint32_t counter,
                                                  uint8_t* output,
                                                  size_t capacity);
+// Build an ADISynchronize response (SRM) for a 32-byte server SIM challenge.
+// Pass NULL padding for fresh nonzero random bytes, or 13 nonzero bytes for deterministic tests.
+// Size query: output=NULL, capacity=0, written!=NULL.
+APPLE_AUTH_EXPORT aauth_status aauth_profile_synchronize(const aauth_profile* profile,
+                                                         const uint8_t* sim,
+                                                         size_t sim_size,
+                                                         uint32_t unix_seconds,
+                                                         const uint8_t padding[13],
+                                                         uint8_t* output,
+                                                         size_t capacity,
+                                                         size_t* written);
 
 // Size query: output=NULL, capacity=0. On insufficient capacity only *written changes.
 // Prefix and IV are caller-supplied per-file randomness; never reuse an IV with one key.

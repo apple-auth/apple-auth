@@ -47,7 +47,8 @@ std::vector<std::uint8_t> serialize_state_body(const StateBody& state,
                                                const StateBodySchemaParameters& parameters,
                                                std::span<const std::uint8_t> padding) {
     const std::size_t secondary_size = state.secondary.size();
-    if (!((state.profile == UINT64_MAX && secondary_size == 272) ||
+    const bool store = state.profile != UINT64_MAX - 1 && state.profile != 0;
+    if (!((store && secondary_size == 272) ||
           (state.profile == UINT64_MAX - 1 &&
            (secondary_size == 208 || secondary_size == 384 || secondary_size == 400)))) {
         throw std::invalid_argument("Unsupported ADI profile or secondary size");
@@ -146,7 +147,8 @@ StateBody parse_state_body(std::span<const std::uint8_t> encoded,
     }
     const auto profile = read_state_body_integer(fields[0]);
     const std::size_t secondary_size = fields[2].size();
-    if (!((profile == UINT64_MAX && secondary_size == 272) ||
+    const bool store = profile != UINT64_MAX - 1 && profile != 0;
+    if (!((store && secondary_size == 272) ||
           (profile == UINT64_MAX - 1 &&
            (secondary_size == 208 || secondary_size == 384 || secondary_size == 400)))) {
         throw std::invalid_argument("Unsupported ADI profile or secondary size");

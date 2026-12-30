@@ -513,7 +513,8 @@ struct StoreClient::Impl {
         if (protocol != StoreProtocol::configurator &&
             storage.exists("adi.pb")) {
             profile = Profile::import_file(storage.read("adi.pb"), hardware, "adi.pb");
-            require(profile->kind() == ProfileKind::store, "Wrong Store profile kind");
+            require(profile->kind() == ProfileKind::store && profile->dsid() == UINT64_MAX,
+                    "Wrong Store profile kind");
         }
     }
 

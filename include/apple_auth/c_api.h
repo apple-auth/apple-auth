@@ -92,6 +92,10 @@ APPLE_AUTH_EXPORT void aauth_profile_free(aauth_profile* profile);
 APPLE_AUTH_EXPORT aauth_status aauth_profile_kind(const aauth_profile* profile, int* output);
 APPLE_AUTH_EXPORT aauth_status aauth_profile_platform(const aauth_profile* profile,
                                                       uint32_t* output);
+// Raw 64-bit ADI DSID stored in the profile: UINT64_MAX - 1 for GrandSlam,
+// UINT64_MAX for machine-wide Store AMD, or the account DSID for per-DSID Store V1 MD.
+APPLE_AUTH_EXPORT aauth_status aauth_profile_dsid(const aauth_profile* profile,
+                                                  uint64_t* output);
 APPLE_AUTH_EXPORT aauth_status aauth_profile_machine_id(const aauth_profile* profile,
                                                         uint8_t* output,
                                                         size_t capacity);
@@ -146,6 +150,18 @@ APPLE_AUTH_EXPORT aauth_status aauth_provisioning_begin_for_platform(const uint8
                                                                      const uint8_t body_entropy[84],
                                                                      const uint8_t nonce[16],
                                                                      aauth_provisioning** output);
+// Begin Store ADI provisioning. Pass UINT64_MAX for machine-wide Store AMD (X-Apple-AMD),
+// or a nonzero account DSID (not UINT64_MAX - 1) for per-DSID Store V1 MD (X-Apple-MD).
+APPLE_AUTH_EXPORT aauth_status aauth_provisioning_begin_store(const uint8_t* challenge,
+                                                              size_t challenge_size,
+                                                              const uint8_t hardware[20],
+                                                              uint32_t unix_seconds,
+                                                              uint64_t store_dsid,
+                                                              const uint8_t* selector,
+                                                              size_t selector_size,
+                                                              const uint8_t body_entropy[84],
+                                                              const uint8_t nonce[16],
+                                                              aauth_provisioning** output);
 APPLE_AUTH_EXPORT aauth_status aauth_provisioning_request(const aauth_provisioning* session,
                                                           uint8_t* output,
                                                           size_t capacity,

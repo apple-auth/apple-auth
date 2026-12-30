@@ -189,7 +189,7 @@ bool platform_matches_secondary(ProfilePlatform platform, std::size_t secondary_
 
 ProfilePlatform resolve_profile_platform(const detail::StateBody& state,
                                          std::optional<ProfilePlatform> requested) {
-    if (state.profile == UINT64_MAX) {
+    if (state.profile != UINT64_MAX - 1) {
         if (requested.has_value()) {
             throw std::invalid_argument("Explicit ADI platform applies only to GrandSlam profiles");
         }
@@ -291,11 +291,15 @@ Profile Profile::import_file(ByteView file,
 }
 
 ProfileKind Profile::kind() const noexcept {
-    return impl_->state.profile == UINT64_MAX ? ProfileKind::store : ProfileKind::grandslam;
+    return impl_->state.profile == UINT64_MAX - 1 ? ProfileKind::grandslam : ProfileKind::store;
 }
 
 ProfilePlatform Profile::platform() const noexcept {
     return impl_->platform;
+}
+
+std::uint64_t Profile::dsid() const noexcept {
+    return impl_->state.profile;
 }
 
 MachineId Profile::machine_id() const noexcept {
@@ -434,7 +438,8 @@ struct ProvisioningSession::Impl {
     Bytes store_packet;
     bool finished = false;
     void initialize(ByteView input, const HardwareId& hardware, std::uint32_t seconds,
-                    ProfilePlatform platform, ProfileKind kind, const ProvisioningEntropy& entropy);
+                    ProfilePlatform platform, ProfileKind kind, const ProvisioningEntropy& entropy,
+                    std::uint64_t store_dsid = UINT64_MAX);
 };
 
 ProvisioningSession::ProvisioningSession(ByteView challenge,
@@ -461,10 +466,25 @@ ProvisioningSession::ProvisioningSession(ByteView challenge,
     impl_->initialize(challenge, hardware, seconds, ProfilePlatform::windows, kind, entropy);
 }
 
+ProvisioningSession::ProvisioningSession(ByteView challenge,
+                                         const HardwareId& hardware,
+                                         std::uint32_t seconds,
+                                         std::uint64_t store_dsid,
+                                         const ProvisioningEntropy& entropy)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->initialize(challenge, hardware, seconds, ProfilePlatform::windows, ProfileKind::store,
+                      entropy, store_dsid);
+}
+
 void ProvisioningSession::Impl::initialize(ByteView input, const HardwareId& hardware,
-    std::uint32_t seconds, ProfilePlatform platform, ProfileKind kind, const ProvisioningEntropy& entropy) {
+    std::uint32_t seconds, ProfilePlatform platform, ProfileKind kind,
+    const ProvisioningEntropy& entropy, std::uint64_t store_dsid) {
     if (kind != ProfileKind::grandslam && kind != ProfileKind::store) {
         throw Error(ErrorCode::invalid_argument, "Unsupported profile kind");
+    }
+    if (kind == ProfileKind::store && (store_dsid == 0 || store_dsid == UINT64_MAX - 1)) {
+        throw Error(ErrorCode::invalid_argument,
+                    "Store provisioning DSID must be nonzero and not the GrandSlam sentinel");
     }
     checked([&] {
         detail::ProvisioningBodyEntropy body{};
@@ -486,7 +506,8 @@ void ProvisioningSession::Impl::initialize(ByteView input, const HardwareId& har
             const auto selector = detail::make_provisioning_selector_input(
                 selected.bytes, detail::parameters::selector_source(), parameters.selector.input_mask);
             start.body = detail::make_provisioning_start_body(
-                selector, hardware, body, -1, seconds, parameters, 2);
+                selector, hardware, body, static_cast<std::int64_t>(store_dsid), seconds,
+                parameters, 2);
             const auto& response = parameters.response;
             const auto fields = detail::read_provisioning_challenge_fields(input);
             const auto material = detail::decode_provisioning_spim_material(fields.encrypted_material,

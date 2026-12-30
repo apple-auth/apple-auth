@@ -83,6 +83,9 @@ class Profile {
                                                  ProfilePlatform platform);
     APPLE_AUTH_EXPORT ProfileKind kind() const noexcept;
     APPLE_AUTH_EXPORT ProfilePlatform platform() const noexcept;
+    // Raw 64-bit ADI DSID stored in the profile: UINT64_MAX - 1 for GrandSlam,
+    // UINT64_MAX for machine-wide Store AMD, or the account DSID for per-DSID Store V1 MD.
+    APPLE_AUTH_EXPORT std::uint64_t dsid() const noexcept;
     APPLE_AUTH_EXPORT MachineId machine_id() const noexcept;
     APPLE_AUTH_EXPORT Block otp(std::uint32_t counter) const;
     APPLE_AUTH_EXPORT Bytes otp_envelope(std::uint32_t counter) const;
@@ -181,6 +184,14 @@ class ProvisioningSession {
                         const HardwareId& hardware,
                         std::uint32_t unix_seconds,
                         ProfileKind kind,
+                        const ProvisioningEntropy& entropy = ProvisioningEntropy::random());
+    // Store ADI provisioning for an explicit DSID: UINT64_MAX for machine-wide Store AMD
+    // (X-Apple-AMD) or a nonzero account DSID (not UINT64_MAX - 1) for per-DSID Store V1 MD.
+    APPLE_AUTH_EXPORT
+    ProvisioningSession(ByteView challenge,
+                        const HardwareId& hardware,
+                        std::uint32_t unix_seconds,
+                        std::uint64_t store_dsid,
                         const ProvisioningEntropy& entropy = ProvisioningEntropy::random());
     APPLE_AUTH_EXPORT
     ProvisioningSession(ByteView challenge,

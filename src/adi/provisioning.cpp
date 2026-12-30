@@ -634,7 +634,11 @@ StateBody finish_provisioning_profile(std::span<const std::uint8_t> spim,
     }
     const auto payload = decrypt_authenticated_provisioning_end_packet(
         std::span<const std::uint8_t, 240>(spim.data() + 8, 240), ptm, trust_key, parameters);
-    if (read_state_body_integer(start_body.subspan(132, 8)) == UINT64_MAX) {
+    const auto start_dsid = read_state_body_integer(start_body.subspan(132, 8));
+    if (start_dsid != UINT64_MAX - 1) {
+        if (start_dsid == 0) {
+            throw std::invalid_argument("Unsupported Store provisioning DSID");
+        }
         const auto word = [&](std::size_t offset) {
             return read_provisioning_end_word(
                 std::span<const std::uint8_t, 4>(payload.data() + offset, 4));
@@ -650,7 +654,7 @@ StateBody finish_provisioning_profile(std::span<const std::uint8_t> spim,
             throw std::invalid_argument("Store response belongs to a different start session");
         }
         StateBody profile{};
-        profile.profile = UINT64_MAX;
+        profile.profile = start_dsid;
         std::copy_n(start_body.begin() + 72, 60, profile.profile_data.begin());
         std::copy_n(start_body.begin() + 4, 32, profile.encrypted_seed.begin());
         profile.secondary.assign(payload.begin() + 4, payload.begin() + 276);

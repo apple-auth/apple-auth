@@ -126,7 +126,7 @@ come from the compiled protocol parameters. The records occur in this order:
 
 | Record | Value length | Purpose |
 | --- | --- | --- |
-| `profile` | `8` | Profile kind: GrandSlam `-2` (`0xFFFFFFFFFFFFFFFE`) or Store `-1` (`0xFFFFFFFFFFFFFFFF`). |
+| `profile` | `8` | Profile DSID: GrandSlam `-2` (`0xFFFFFFFFFFFFFFFE`), machine-wide Store AMD `-1` (`0xFFFFFFFFFFFFFFFF`), or a nonzero account DSID for per-DSID Store V1 MD (`X-Apple-MD`). |
 | `profile_data` | `60` | Machine-ID data returned by provisioning; used in the machine-ID header. |
 | `secondary` | Variable | Encoded material from which the device OTP key is recovered. |
 | `encrypted_seed` | `32` | Encrypted seed used in OTP generation. |
@@ -160,9 +160,10 @@ The loaded profile produces a 16-byte OTP using a time counter of
 
 GrandSlam sends the Base64 envelope as `X-Apple-I-MD` and the Base64 60-byte
 machine ID as `X-Apple-I-MD-M`. `X-Apple-I-MD-RINFO` comes from the identity's saved
-routing information. Store uses `X-Apple-AMD` and `X-Apple-AMD-M` for its OTP and
-machine ID. Container versions, OTP format versions and ADI platform IDs are
-separate fields.
+routing information. Store uses `X-Apple-AMD` and `X-Apple-AMD-M` for machine-wide Store AMD (`profile = -1`)
+and `X-Apple-MD` and `X-Apple-MD-M` for per-DSID Store V1 MD (`profile = <dsid>`),
+both using the 24-byte version-4 OTP envelope. Container versions, OTP format versions
+and ADI platform IDs are separate fields.
 
 Implementation: [OTP envelope](../src/adi/core.cpp),
 [GrandSlam headers](../src/client/client.cpp) and [Store headers](../src/client/store.cpp).

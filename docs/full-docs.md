@@ -2038,11 +2038,11 @@ They are separate from ordinary persistent `Device`/`Client` workflows.
 | `time_counter(unix_seconds)` / `base64(bytes)` | Unix seconds to 30-second OTP counter / raw bytes to Base64 text. |
 | `Profile::import_file` | `(file_bytes, hardware_binding20, filename[, platform])`; `filename` is part of the binding, normally `"adi.pb"`. The optional `ProfilePlatform` overload explicitly selects the GrandSlam ADI backend when importing profiles without a recorded platform option. |
 | Profile OTP methods | `otp(counter)`, `otp_envelope(counter)`, `otp_header(counter)`; counter comes from `time_counter`, not milliseconds/Unix seconds directly. |
-| Profile getters | `kind()`, `platform()`, `machine_id()`, `machine_id_header()`, `filename()`; no arguments. |
+| Profile getters | `kind()`, `platform()`, `dsid()`, `machine_id()`, `machine_id_header()`, `filename()`; `dsid()` returns the raw 64-bit ADI DSID (`UINT64_MAX - 1` for GrandSlam, `UINT64_MAX` for machine-wide Store AMD, or the account DSID for per-DSID Store V1 MD). |
 | `Profile::export_file` | `(hardware_binding20, filename, encoding=FileEncoding::random())`; imported/exported binding and filename must match the intended profile. |
 | `FileEncoding` | `version=3`, `prefix: Bytes`, `iv: Block` (16 bytes). `FileEncoding::random()` fills a fresh 32-byte prefix/16-byte IV. Raw aggregate construction does not fill randomness. Supported container versions are `1` and `3`. |
 | `ProvisioningEntropy` | `selector: Bytes`, `body: array<84>`, `nonce: Block`; `random()` fills all of them (default selector: 32 bytes). Explicit values are for offline comparisons. |
-| `ProvisioningSession` | `(challenge, hardware_binding20, uint32_unix_seconds, entropy=random())` defaults to Windows GrandSlam; overloads take `ProfilePlatform` (`mac`, `windows`, `iphone`, `android`) **or** `ProfileKind` (`store`, `grandslam`) before entropy. |
+| `ProvisioningSession` | `(challenge, hardware_binding20, uint32_unix_seconds, entropy=random())` defaults to Windows GrandSlam; overloads take `ProfilePlatform` (`mac`, `windows`, `iphone`, `android`), `ProfileKind` (`store`, `grandslam`), **or** `std::uint64_t store_dsid` (`UINT64_MAX` for machine-wide Store AMD, or a nonzero account DSID other than `UINT64_MAX - 1` for per-DSID Store V1 MD) before entropy. |
 | Provisioning completion | `request()` returns CPIM bytes; `finish(ptm_bytes, trust_key16)` returns a profile for this same exchange. |
 | `SapEntropy` | `initial: array<104>`, `profile: array<33>`, `certificate: array<78>`; `random()` fills them and makes certificate bytes nonzero. |
 | `SapSession` | `(certificate_bytes[, platform][, version], entropy=random())` defaults to `SapPlatform::android` and `SapVersion::v200`; pass `SapPlatform::macos` and/or `SapVersion::v210` explicitly. |
@@ -2118,10 +2118,10 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 | C core function | Complete argument example / sizes |
 | --- | --- |
 | Binding/time | `aauth_local_hardware_id(hardware, 20)`; `aauth_time_counter(unix_seconds, &counter)` |
-| Profile import/kind/platform | `aauth_profile_import(file, file_size, hardware, "adi.pb", &profile)`; `aauth_profile_import_for_platform(file, file_size, hardware, "adi.pb", platform, &profile)`; `aauth_profile_kind(profile, &kind)`; `aauth_profile_platform(profile, &platform)` |
+| Profile import/kind/platform/dsid | `aauth_profile_import(file, file_size, hardware, "adi.pb", &profile)`; `aauth_profile_import_for_platform(file, file_size, hardware, "adi.pb", platform, &profile)`; `aauth_profile_kind(profile, &kind)`; `aauth_profile_platform(profile, &platform)`; `aauth_profile_dsid(profile, &dsid)` |
 | Machine ID / OTP | `aauth_profile_machine_id(profile, machine_id, 60)`; `aauth_profile_otp(profile, counter, otp, 16)` |
 | Profile export | `aauth_profile_export(profile, hardware, "adi.pb", 3, prefix, prefix_size, iv16, output, capacity, &written)` |
-| Provisioning begin | `aauth_provisioning_begin(...)` (Windows default) or `aauth_provisioning_begin_for_platform(challenge, challenge_size, hardware, unix_seconds, platform, NULL, 0, NULL, NULL, &provisioning)` where `platform` is an `aauth_adi_platform` value (`AAUTH_ADI_PLATFORM_AUTO`/`MAC`/`WINDOWS`/`IPHONE`/`ANDROID`). Explicit comparison inputs replace `NULL,0,NULL,NULL` with `selector,selector_size,body_entropy84,nonce16`. |
+| Provisioning begin | `aauth_provisioning_begin(...)` (Windows GrandSlam default), `aauth_provisioning_begin_for_platform(challenge, challenge_size, hardware, unix_seconds, platform, NULL, 0, NULL, NULL, &provisioning)` (`AAUTH_ADI_PLATFORM_AUTO`/`MAC`/`WINDOWS`/`IPHONE`/`ANDROID`), or `aauth_provisioning_begin_store(challenge, challenge_size, hardware, unix_seconds, store_dsid, NULL, 0, NULL, NULL, &provisioning)` (`UINT64_MAX` for Store AMD or a nonzero account DSID for per-DSID Store V1 MD). Explicit comparison inputs replace `NULL,0,NULL,NULL` with `selector,selector_size,body_entropy84,nonce16`. |
 | Provisioning request/finish | `aauth_provisioning_request(provisioning, output, capacity, &written)`; `aauth_provisioning_finish(provisioning, ptm, ptm_size, trust_key16, &profile)` |
 | SRP create/public key | `aauth_srp_create(NULL, 0, &srp)` uses randomness; explicit `secret,secret_size` is for comparisons. `aauth_srp_public_key(srp, output, capacity, &written)` |
 | SRP complete/client proof | `aauth_srp_complete(srp, user, password, salt, salt_size, server_key, server_size, iterations, "s2k", &proof)`; `aauth_srp_client_proof(proof, output, capacity, &written)` |
@@ -2132,8 +2132,8 @@ C core functions have a caller-allocated buffer interface, unlike client buffers
 
 The low-level C `aauth_provisioning_begin` uses the default Windows GrandSlam
 platform; use `aauth_provisioning_begin_for_platform` to select Mac, iPhone or
-Android directly from C (Store provisioning remains available through the client
-API and C++ overloads). For functions taking `written`, query with `output=NULL`,
+Android directly from C, and `aauth_provisioning_begin_store` for machine-wide
+(`UINT64_MAX`) or per-DSID Store ADI provisioning. For functions taking `written`, query with `output=NULL`,
 `capacity=0`, allocate `written` bytes yourself, then call again. For example:
 
 ```c

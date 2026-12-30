@@ -92,6 +92,23 @@ void copy(ByteView value,
     }
     std::copy(value.begin(), value.end(), output);
 }
+
+ProvisioningEntropy parse_provisioning_entropy(const std::uint8_t* selector,
+                                               std::size_t selector_size,
+                                               const std::uint8_t* body,
+                                               const std::uint8_t* nonce) {
+    ProvisioningEntropy entropy;
+    if (!selector && !body && !nonce) {
+        require(selector_size == 0);
+        return ProvisioningEntropy::random();
+    }
+    require(selector && body && nonce);
+    const auto selected_bytes = view(selector, selector_size);
+    entropy.selector.assign(selected_bytes.begin(), selected_bytes.end());
+    entropy.body = fixed<84>(body);
+    entropy.nonce = fixed<16>(nonce);
+    return entropy;
+}
 } // namespace
 
 extern "C" {
@@ -270,6 +287,13 @@ aauth_status aauth_profile_platform(const aauth_profile* profile, std::uint32_t*
     });
 }
 
+aauth_status aauth_profile_dsid(const aauth_profile* profile, std::uint64_t* output) {
+    return guard([&] {
+        require(profile != nullptr && output != nullptr);
+        *output = profile->value.dsid();
+    });
+}
+
 aauth_status
 aauth_profile_machine_id(const aauth_profile* profile, std::uint8_t* output, std::size_t capacity) {
     return guard([&] {
@@ -380,19 +404,28 @@ aauth_status aauth_provisioning_begin_for_platform(const std::uint8_t* challenge
         default:
             throw Error(ErrorCode::invalid_argument, "Unsupported ADI profile platform");
         }
-        ProvisioningEntropy entropy;
-        if (!selector && !body && !nonce) {
-            require(selector_size == 0);
-            entropy = ProvisioningEntropy::random();
-        } else {
-            require(selector && body && nonce);
-            const auto selected_bytes = view(selector, selector_size);
-            entropy.selector.assign(selected_bytes.begin(), selected_bytes.end());
-            entropy.body = fixed<84>(body);
-            entropy.nonce = fixed<16>(nonce);
-        }
+        const auto entropy = parse_provisioning_entropy(selector, selector_size, body, nonce);
         auto result = std::make_unique<aauth_provisioning>(aauth_provisioning{ProvisioningSession(
             view(challenge, size), fixed<20>(hardware), seconds, selected, entropy)});
+        *output = result.release();
+    });
+}
+
+aauth_status aauth_provisioning_begin_store(const std::uint8_t* challenge,
+                                            std::size_t size,
+                                            const std::uint8_t* hardware,
+                                            std::uint32_t seconds,
+                                            std::uint64_t store_dsid,
+                                            const std::uint8_t* selector,
+                                            std::size_t selector_size,
+                                            const std::uint8_t* body,
+                                            const std::uint8_t* nonce,
+                                            aauth_provisioning** output) {
+    return guard([&] {
+        require(output != nullptr);
+        const auto entropy = parse_provisioning_entropy(selector, selector_size, body, nonce);
+        auto result = std::make_unique<aauth_provisioning>(aauth_provisioning{ProvisioningSession(
+            view(challenge, size), fixed<20>(hardware), seconds, store_dsid, entropy)});
         *output = result.release();
     });
 }

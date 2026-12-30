@@ -84,7 +84,7 @@ ErrorCode Error::code() const noexcept {
 }
 
 const char* version() noexcept {
-    return "0.1.6";
+    return "0.1.7";
 }
 
 HardwareId hardware_id(const HardwareFields& fields) {
